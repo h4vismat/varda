@@ -28,27 +28,6 @@ interface FieldDef {
 
 const SECTIONS: { id: string; title: string; channel?: Channel; desc: string; fields: FieldDef[] }[] = [
   {
-    id: 'auth',
-    title: 'Acesso (sign-in)',
-    desc: 'Login OAuth do console — configure Google e/ou GitHub com callback <BASE_URL>/api/auth/{provider}/callback. Com um provedor configurado, login passa a ser exigido e cada usuário ganha um workspace próprio (datasets, investigações e monitoramentos).',
-    fields: [
-      { key: 'google_client_id', label: 'Google Client ID' },
-      { key: 'google_client_secret', label: 'Google Client secret', secret: true },
-      { key: 'github_client_id', label: 'GitHub Client ID' },
-      { key: 'github_client_secret', label: 'GitHub Client secret', secret: true },
-      {
-        key: 'auth_required',
-        label: 'Exigir login (1/0)',
-        hint: "'1' exige sign-in mesmo sem provedor configurado.",
-      },
-      {
-        key: 'dev_login',
-        label: 'Botão "continuar sem login" (1/0)',
-        hint: "Bypass de dev — implícito em localhost; '0' desliga.",
-      },
-    ],
-  },
-  {
     id: 'slack',
     title: 'Slack',
     channel: 'slack',
@@ -61,17 +40,6 @@ const SECTIONS: { id: string; title: string; channel?: Channel; desc: string; fi
       { key: 'slack_app_token', label: 'App token (xapp-…, socket mode)', secret: true },
       { key: 'slack_signing_secret', label: 'Signing secret (endpoint HTTP)', secret: true },
       { key: 'slack_channel', label: 'Canal padrão p/ relatórios', placeholder: '#aml ou C0123…' },
-    ],
-  },
-  {
-    id: 'resend',
-    title: 'Resend',
-    channel: 'resend',
-    desc: 'Envio de relatórios por e-mail via API do Resend — só precisa da API key (re_…), sem senha de app. Domínio de teste onboarding@resend.dev funciona de cara.',
-    fields: [
-      { key: 'resend_api_key', label: 'API key (re_…)', secret: true },
-      { key: 'resend_from', label: 'Remetente', placeholder: 'Varda <onboarding@resend.dev>' },
-      { key: 'resend_to', label: 'Destinatário padrão', placeholder: 'voce@exemplo.com' },
     ],
   },
   {
@@ -214,7 +182,8 @@ export default function Settings() {
       <header>
         <h1 className="font-serif text-2xl font-light text-ink">Configurações</h1>
         <p className="text-sm text-muted mt-1">
-          Integrações do agente Varda — menções entram por Slack, relatórios saem por Slack ou Resend.
+          Conecte o workspace Slack e ajuste o comportamento do agente. Credenciais de OAuth e
+          Resend vêm do .env / fly secrets.
         </p>
       </header>
 

@@ -21,7 +21,7 @@ SETTING_KEYS: dict[str, bool] = {
     "slack_oauth_next": True,      # transient SPA path to land on after install
     # resend (email API)
     "resend_api_key": True,        # re_…
-    "resend_from": False,          # e.g. "Varda <onboarding@resend.dev>"
+    "resend_from": False,          # default "Varda <investigacoes@varda.vilverin.com>"
     "resend_to": False,            # default recipient for reports
     # sign-in (Google/GitHub OAuth) — configuring one provider enables auth
     "google_client_id": False,     # console.cloud.google.com OAuth client

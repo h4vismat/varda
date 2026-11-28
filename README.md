@@ -84,8 +84,8 @@ are listed/managed at `/investigations` (run now / cancel) and via
 
 ### Slack / Resend
 
-Configured from the **Settings** screen (stored in `varda_app.db`, secrets masked
-in the API):
+Stored in `varda_app.db` (secrets masked in the API); app-level credentials
+come from `.env`/fly secrets — Slack is the exception, manageable in Settings:
 
 - **Slack** — either Socket Mode (`slack_app_token`, works from localhost, no
   public URL needed; listener starts automatically when enabled) or the HTTP
@@ -100,12 +100,12 @@ in the API):
   (`/api/oauth/slack/start` → `…/callback`) stores the workspace's bot token,
   team name and default report channel automatically. The OAuth redirect goes
   through the browser, so the flow works on localhost too.
-- **Resend** — reports sent via the Resend e-mail API. Set `RESEND_API_KEY` in
-  `.env` (seeded into settings on startup) or paste `resend_api_key` in
-  Settings; `resend_from`/`resend_to` optional — the `onboarding@resend.dev`
-  sender works out of the box (delivers to your own Resend account address;
-  other recipients need a verified domain). "via e-mail/gmail/resend" in a
-  mention all route here — it's the only mailer.
+- **Resend** — reports sent via the Resend e-mail API. Set `RESEND_API_KEY`
+  (plus optional `RESEND_FROM`/`RESEND_TO`) in `.env`/fly secrets. The default
+  sender is `Varda <investigacoes@varda.vilverin.com>` — a verified domain is
+  required for delivery; `onboarding@resend.dev` also works for testing but
+  only delivers to your own Resend account address. "via e-mail/gmail/resend"
+  in a mention all route here — it's the only mailer.
 
 Mentioning `@Varda investigue a conta a_…` on Slack creates an
 investigation, acknowledges immediately, and posts the report back to the
