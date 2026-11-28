@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
@@ -24,6 +24,7 @@ from pydantic import BaseModel
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import appdb
+import datasets
 import db
 from integrations import mentions, notify, scheduler, socket_mode
 from integrations import settings as integ
@@ -38,6 +39,7 @@ async def lifespan(_app):
     conn = appdb.ensure_app_db()
     integ.bootstrap_env(conn)  # .env / fly secrets -> settings table
     conn.close()
+    datasets.register_builtin()  # bundled synthetic DB appears in the registry
     try:
         socket_mode.ensure_running()
     except Exception:
@@ -348,6 +350,53 @@ def run_schedule_now(sched_id: str):
     conn.commit()
     conn.close()
     return {"ok": True, "launched": scheduler.run_due()}
+
+
+# --- datasets ---
+
+@app.get("/api/datasets")
+def api_datasets():
+    return {"datasets": datasets.list_datasets()}
+
+
+@app.post("/api/datasets/import", status_code=201)
+async def api_import_dataset(
+    name: str = Form(...),
+    movements: UploadFile = File(...),
+    accounts: UploadFile | None = File(None),
+    parties: UploadFile | None = File(None),
+):
+    files = {
+        "movements": await movements.read(),
+        "accounts": await accounts.read() if accounts and accounts.filename else None,
+        "parties": await parties.read() if parties and parties.filename else None,
+    }
+    try:
+        return datasets.import_dataset(name, files)
+    except ValueError as e:
+        raise HTTPException(422, {"errors": e.args[0] if e.args else str(e)})
+    except Exception as e:  # noqa: BLE001 — surface import failures, not a 500
+        raise HTTPException(422, {"errors": [str(e)]})
+
+
+@app.post("/api/datasets/{name}/activate")
+def api_activate_dataset(name: str):
+    try:
+        return datasets.activate_dataset(name)
+    except KeyError:
+        raise HTTPException(404, "dataset not found")
+    except ValueError as e:
+        raise HTTPException(422, {"errors": e.args[0] if e.args else str(e)})
+
+
+@app.delete("/api/datasets/{name}")
+def api_delete_dataset(name: str):
+    try:
+        return datasets.delete_dataset(name)
+    except KeyError:
+        raise HTTPException(404, "dataset not found")
+    except ValueError as e:
+        raise HTTPException(422, {"errors": e.args[0] if e.args else str(e)})
 
 
 # --- reports + delivery ---

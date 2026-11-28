@@ -13,7 +13,10 @@ import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from app.db import connect, insert_alert
+try:
+    from app.db import connect, insert_alert
+except ImportError:  # running with app/ itself on sys.path (uvicorn api:app)
+    from db import connect, insert_alert
 
 # --- tunables ---------------------------------------------------------------
 FAN_WINDOW = timedelta(hours=1)
@@ -364,8 +367,8 @@ DETECTORS = [
 ]
 
 
-def run() -> None:
-    conn = connect()
+def run(db_path=None) -> None:
+    conn = connect(db_path)
     try:
         conn.execute("DELETE FROM alert_movements")
         conn.execute("DELETE FROM alerts")

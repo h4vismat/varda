@@ -9,8 +9,34 @@ ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = ROOT / "data" / "varda.db"
 
 
-def connect(db_path: Path = DB_PATH) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path)
+def active_db_path() -> Path:
+    """Path of the currently active dataset's DB — the registry's active row
+    when it still exists on disk, else the bundled synthetic DB."""
+    try:
+        from app import appdb  # noqa: PLC0415
+    except ImportError:
+        try:
+            import appdb  # noqa: PLC0415
+        except ImportError:
+            return DB_PATH
+    try:
+        conn = appdb.ensure_app_db()
+        try:
+            row = conn.execute(
+                "SELECT path FROM datasets WHERE active=1").fetchone()
+            if row:
+                p = Path(row["path"])
+                if p.exists():
+                    return p
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    return DB_PATH
+
+
+def connect(db_path: Path | None = None) -> sqlite3.Connection:
+    conn = sqlite3.connect(db_path or active_db_path())
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
@@ -32,14 +58,20 @@ PATTERN_DESCRIPTIONS = {
 
 
 def ensure_db() -> sqlite3.Connection:
-    """Connect, building the DB (ingest + detect) on first use."""
-    if not DB_PATH.exists():
-        from app.ingest import ingest
-        from app.detect import run as detect
+    """Connect to the active dataset, building the bundled synthetic DB
+    (ingest + detect) on first use when nothing else is active."""
+    path = active_db_path()
+    if not path.exists():
+        try:
+            from app.ingest import ingest
+            from app.detect import run as detect
+        except ImportError:
+            from ingest import ingest
+            from detect import run as detect
 
         ingest()
         detect()
-    return connect()
+    return connect(path)
 
 
 # --- alerts (written by detect.py, read by UI + LLM tools) ---

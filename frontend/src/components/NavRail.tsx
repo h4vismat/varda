@@ -1,4 +1,4 @@
-import { Gauge, LayoutDashboard, ListFilter, Network, Radar, Settings } from 'lucide-react'
+import { Database, Gauge, LayoutDashboard, ListFilter, Network, Radar, Settings } from 'lucide-react'
 import { NavLink } from 'react-router-dom'
 
 const link =
@@ -57,6 +57,15 @@ export default function NavRail() {
         >
           <Network size={18} />
           Explorar
+        </NavLink>
+        <NavLink
+          to="/datasets"
+          className={({ isActive }) =>
+            `${link} ${isActive ? 'text-ink font-medium shadow-[inset_3px_0_0_#2563EB]' : 'text-muted hover:text-ink'}`
+          }
+        >
+          <Database size={18} />
+          Dados
         </NavLink>
         <NavLink
           to="/settings"
