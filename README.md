@@ -32,6 +32,27 @@ credentials.
   steps and reports; `POST /api/reports/<id>/deliver` sends a report to
   `slack|resend|simulated`.
 
+### Sign-in & onboarding (per-user workspaces)
+
+The console supports OAuth sign-in — **Google** and **GitHub** — with a session
+cookie (`varda_session`, 30 days, httponly). Auth turns on automatically when a
+provider is configured: set `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` and/or
+`GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET` in `.env` (seeded into Settings on
+startup) with authorized redirect URIs `<BASE_URL>/api/auth/{provider}/callback`.
+`AUTH_REQUIRED=1` forces sign-in even without providers; `DEV_LOGIN=1` (implicit
+on localhost) adds a *continue without sign-in* bypass on the login page. With
+no provider and no `AUTH_REQUIRED`, the app stays open as before.
+
+After the first sign-in the user lands on **onboarding**: pick the bundled
+synthetic **sandbox** or connect a **SQL data source** (the same movements-query
+contract as the Datasets page). The choice is stored on the user
+(`users.dataset` in `varda_app.db`) — each signed-in user gets an isolated
+workspace: their own datasets (`datasets.user_id`), investigations and
+schedules. Agents, detectors, the explorer and every investigation (pinned at
+creation) run queries against the user's chosen source; the shared `synthetic`
+dataset stays available to everyone. Switching a user's dataset disables only
+their schedules.
+
 ### Recurring investigations (schedules)
 
 Mentions can also schedule periodic monitoring — a background scheduler in the

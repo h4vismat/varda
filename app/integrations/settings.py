@@ -22,6 +22,13 @@ SETTING_KEYS: dict[str, bool] = {
     "resend_api_key": True,        # re_…
     "resend_from": False,          # e.g. "Varda <onboarding@resend.dev>"
     "resend_to": False,            # default recipient for reports
+    # sign-in (Google/GitHub OAuth) — configuring one provider enables auth
+    "google_client_id": False,     # console.cloud.google.com OAuth client
+    "google_client_secret": True,
+    "github_client_id": False,     # github.com/settings/developers OAuth app
+    "github_client_secret": True,
+    "auth_required": False,        # '1' -> require sign-in even without providers
+    "dev_login": False,            # '1' -> "continue without sign-in" button
     # behaviour
     "auto_deliver": False,         # '1' -> auto-send report to requester channel
     # deployment
@@ -85,6 +92,12 @@ ENV_KEYS = {
     "SLACK_SIGNING_SECRET": "slack_signing_secret",
     "SLACK_BOT_TOKEN": "slack_bot_token",
     "BASE_URL": "base_url",
+    "GOOGLE_CLIENT_ID": "google_client_id",
+    "GOOGLE_CLIENT_SECRET": "google_client_secret",
+    "GITHUB_CLIENT_ID": "github_client_id",
+    "GITHUB_CLIENT_SECRET": "github_client_secret",
+    "AUTH_REQUIRED": "auth_required",
+    "DEV_LOGIN": "dev_login",
 }
 
 

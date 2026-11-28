@@ -211,12 +211,16 @@ def run_investigation(
     Opens its own DB connections — safe to call from a background thread.
     """
     app_conn = appdb.ensure_app_db()
-    data_conn = db.ensure_db()
+    data_conn = None
     try:
         inv = appdb.get_investigation(app_conn, investigation_id)
         if inv is None:
             yield {"type": "error", "text": f"no investigation {investigation_id}"}
             return
+        # the investigation is pinned to the data source chosen at creation —
+        # every tool query runs against that DB, even if the user switches later
+        data_conn = db.ensure_db(
+            dataset=inv.get("dataset"), user_id=inv.get("user_id"))
         accounts = appdb.investigation_accounts(app_conn, investigation_id)
         appdb.update_investigation(app_conn, investigation_id, status="running", error=None)
         appdb.add_step(app_conn, investigation_id, "note", name="start",
@@ -297,7 +301,8 @@ def run_investigation(
         yield {"type": "error", "text": "investigation hit the iteration limit"}
     finally:
         app_conn.close()
-        data_conn.close()
+        if data_conn is not None:
+            data_conn.close()
 
 
 def run_in_background(investigation_id: str, api_key: str | None = None,

@@ -9,19 +9,42 @@ ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = ROOT / "data" / "varda.db"
 
 
-def active_db_path() -> Path:
-    """Path of the currently active dataset's DB — the registry's active row
-    when it still exists on disk, else the bundled synthetic DB."""
+def _appdb():
     try:
         from app import appdb  # noqa: PLC0415
     except ImportError:
         try:
             import appdb  # noqa: PLC0415
         except ImportError:
-            return DB_PATH
+            return None
+    return appdb
+
+
+def active_db_path(user_id: str | None = None) -> Path:
+    """Path of the currently active dataset's DB. With a signed-in user that's
+    the dataset they picked (users.dataset, resolved against their own +
+    shared registry rows); otherwise the registry's global active row — the
+    bundled synthetic DB when neither exists on disk."""
+    appdb = _appdb()
+    if appdb is None:
+        return DB_PATH
     try:
         conn = appdb.ensure_app_db()
         try:
+            if user_id:
+                row = conn.execute(
+                    "SELECT dataset FROM users WHERE user_id = ?", (user_id,)
+                ).fetchone()
+                ds = row["dataset"] if row else None
+                if ds:
+                    r = conn.execute(
+                        "SELECT path FROM datasets WHERE name = ? "
+                        "AND (user_id = ? OR user_id IS NULL)", (ds, user_id),
+                    ).fetchone()
+                    if r:
+                        p = Path(r["path"])
+                        if p.exists():
+                            return p
             row = conn.execute(
                 "SELECT path FROM datasets WHERE active=1").fetchone()
             if row:
@@ -33,6 +56,39 @@ def active_db_path() -> Path:
     except Exception:
         pass
     return DB_PATH
+
+
+def dataset_db_path(name: str | None) -> Path | None:
+    """Registry path for a named dataset (any owner), when it exists on disk."""
+    if not name:
+        return None
+    appdb = _appdb()
+    if appdb is None:
+        return None
+    try:
+        conn = appdb.ensure_app_db()
+        try:
+            row = conn.execute(
+                "SELECT path FROM datasets WHERE name = ?", (name,)).fetchone()
+        finally:
+            conn.close()
+    except Exception:
+        return None
+    if row:
+        p = Path(row["path"])
+        if p.exists():
+            return p
+    return None
+
+
+def dataset_for_user(conn, user_id: str | None) -> str | None:
+    """Name of the dataset a signed-in user picked in onboarding (None for
+    the shared/global workspace)."""
+    if not user_id:
+        return None
+    row = conn.execute(
+        "SELECT dataset FROM users WHERE user_id = ?", (user_id,)).fetchone()
+    return row["dataset"] if row else None
 
 
 def connect(db_path: Path | None = None) -> sqlite3.Connection:
@@ -57,10 +113,14 @@ PATTERN_DESCRIPTIONS = {
 }
 
 
-def ensure_db() -> sqlite3.Connection:
-    """Connect to the active dataset, building the bundled synthetic DB
-    (ingest + detect) on first use when nothing else is active."""
-    path = active_db_path()
+def ensure_db(
+    dataset: str | None = None,
+    user_id: str | None = None,
+) -> sqlite3.Connection:
+    """Connect to a dataset DB — a pinned dataset name (as stored on
+    investigations/schedules), else the user's chosen source, else the global
+    active one — building the bundled synthetic DB on first use."""
+    path = dataset_db_path(dataset) or active_db_path(user_id)
     if not path.exists():
         try:
             from app.ingest import ingest

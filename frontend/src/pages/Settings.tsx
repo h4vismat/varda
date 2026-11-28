@@ -28,6 +28,27 @@ interface FieldDef {
 
 const SECTIONS: { id: string; title: string; channel?: Channel; desc: string; fields: FieldDef[] }[] = [
   {
+    id: 'auth',
+    title: 'Acesso (sign-in)',
+    desc: 'Login OAuth do console — configure Google e/ou GitHub com callback <BASE_URL>/api/auth/{provider}/callback. Com um provedor configurado, login passa a ser exigido e cada usuário ganha um workspace próprio (datasets, investigações e monitoramentos).',
+    fields: [
+      { key: 'google_client_id', label: 'Google Client ID' },
+      { key: 'google_client_secret', label: 'Google Client secret', secret: true },
+      { key: 'github_client_id', label: 'GitHub Client ID' },
+      { key: 'github_client_secret', label: 'GitHub Client secret', secret: true },
+      {
+        key: 'auth_required',
+        label: 'Exigir login (1/0)',
+        hint: "'1' exige sign-in mesmo sem provedor configurado.",
+      },
+      {
+        key: 'dev_login',
+        label: 'Botão "continuar sem login" (1/0)',
+        hint: "Bypass de dev — implícito em localhost; '0' desliga.",
+      },
+    ],
+  },
+  {
     id: 'slack',
     title: 'Slack',
     channel: 'slack',

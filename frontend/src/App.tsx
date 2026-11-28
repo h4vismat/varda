@@ -1,9 +1,11 @@
-import { useState } from 'react'
-import { Route, Routes, useLocation } from 'react-router-dom'
+import { useState, type ReactNode } from 'react'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { MessageSquare } from 'lucide-react'
 import ChatSidebar from './components/ChatSidebar'
 import NavRail from './components/NavRail'
+import { Splash } from './components/States'
 import { ChatProvider } from './chat/ChatContext'
+import { AuthProvider, useAuth } from './auth/AuthContext'
 import Dashboard from './pages/Dashboard'
 import Alerts from './pages/Alerts'
 import Datasets from './pages/Datasets'
@@ -13,8 +15,18 @@ import Explorer from './pages/Explorer'
 import Investigations from './pages/Investigations'
 import InvestigationDetail from './pages/InvestigationDetail'
 import Settings from './pages/Settings'
+import Login from './pages/Login'
+import Onboarding from './pages/Onboarding'
 
-export default function App() {
+function RequireAuth({ children }: { children: ReactNode }) {
+  const { me, loading } = useAuth()
+  if (loading || !me) return <Splash />
+  if (me.auth_enabled && !me.authenticated) return <Navigate to="/login" replace />
+  if (me.authenticated && !me.onboarded) return <Navigate to="/onboarding" replace />
+  return <>{children}</>
+}
+
+function Shell() {
   const { pathname } = useLocation()
   const match = pathname.match(/^\/alerts\/(.+)/)
   const scope = match ? match[1] : 'global'
@@ -55,5 +67,24 @@ export default function App() {
         )}
       </div>
     </ChatProvider>
+  )
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <Routes>
+        <Route path="/login" element={<Login />} />
+        <Route path="/onboarding" element={<Onboarding />} />
+        <Route
+          path="*"
+          element={
+            <RequireAuth>
+              <Shell />
+            </RequireAuth>
+          }
+        />
+      </Routes>
+    </AuthProvider>
   )
 }
