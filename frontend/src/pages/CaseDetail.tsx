@@ -314,7 +314,12 @@ export default function CaseDetail() {
   return (
     <div className="max-w-6xl mx-auto px-8 py-7 space-y-5">
       <div className="text-xs text-muted">
-        <Link to="/alerts" className="hover:text-blue">← Alertas</Link>
+        <button
+          onClick={() => ((window.history.state?.idx ?? 0) > 0 ? navigate(-1) : navigate('/alerts'))}
+          className="hover:text-blue transition-colors"
+        >
+          ← Voltar
+        </button>
       </div>
 
       <header className="flex items-start justify-between gap-4">
