@@ -6,12 +6,13 @@ import json
 import os
 
 import streamlit as st
+from pathlib import Path
 from dotenv import load_dotenv
 
 from db import ensure_db
 from llm.agent import run as run_agent
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 
 def _summarize_result(result_json: str, limit: int = 600) -> str:
