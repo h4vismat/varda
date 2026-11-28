@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { ChevronRight } from 'lucide-react'
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { getStats, type Stats } from '../api'
+import { getAlerts, getStats, type Alert, type Stats } from '../api'
 import Money from '../components/Money'
 import { ErrorState, Skeleton } from '../components/States'
-import { fmtDate, patternTitle } from '../lib/format'
+import { fmtDate, fmtDateTime, patternTitle, severityLabel, severityPill, shortId } from '../lib/format'
 
 const SEV = [
   { key: 'high', label: 'Alta', cls: 'text-red', bar: 'bg-red' },
@@ -24,11 +25,21 @@ function StatCard({ label, value, sub, accent = false }: { label: string; value:
 
 export default function Dashboard() {
   const [stats, setStats] = useState<Stats | null>(null)
+  const [recent, setRecent] = useState<Alert[]>([])
   const [error, setError] = useState('')
 
   const load = () => {
     setError('')
     getStats().then(setStats).catch((e) => setError(`Não foi possível carregar as estatísticas — a API está no ar em :8000? (${e})`))
+    getAlerts({})
+      .then((a) =>
+        setRecent(
+          [...a]
+            .sort((x, y) => (y.window_end ?? '').localeCompare(x.window_end ?? ''))
+            .slice(0, 3),
+        ),
+      )
+      .catch(() => {})
   }
   useEffect(load, [])
 
@@ -55,6 +66,42 @@ export default function Dashboard() {
         <StatCard label="Volume" value={<Money minor={stats.volume_minor} />} />
         <StatCard label="Alertas abertos" value={String(stats.alerts)} sub="em todos os padrões" accent />
       </section>
+
+      {recent.length > 0 && (
+        <section>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-muted">
+              Últimos casos
+            </h2>
+            <Link to="/alerts" className="text-xs text-muted hover:text-blue transition-colors">
+              ver fila completa →
+            </Link>
+          </div>
+          <div className="bg-white border border-edge rounded-xl divide-y divide-edge/60 overflow-hidden">
+            {recent.map((a) => (
+              <Link
+                key={a.alert_id}
+                to={`/alerts/${a.alert_id}`}
+                className="group flex items-center gap-3 px-4 py-2.5 hover:bg-surface transition-colors"
+              >
+                <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${severityPill(a.severity)}`}>
+                  {severityLabel(a.severity)}
+                </span>
+                <span className="w-28 shrink-0 text-sm font-medium text-ink">
+                  {patternTitle(a.pattern)}
+                </span>
+                <span className="flex-1 truncate text-xs text-muted">
+                  {a.summary ?? shortId(a.alert_id, 18)}
+                </span>
+                <span className="shrink-0 font-mono text-[11px] text-muted">
+                  {a.window_end ? fmtDateTime(a.window_end).slice(5, 16) : ''}
+                </span>
+                <ChevronRight size={14} className="shrink-0 text-muted group-hover:text-blue transition-colors" />
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
 
       <section className="grid grid-cols-2 gap-3">
         <div className="bg-white border border-edge rounded-xl p-4">
@@ -131,6 +178,8 @@ export default function Dashboard() {
           ))}
         </div>
       </section>
+
+
 
           </div>
   )
