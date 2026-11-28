@@ -91,15 +91,23 @@ come from `.env`/fly secrets — Slack is the exception, manageable in Settings:
   public URL needed; listener starts automatically when enabled) or the HTTP
   Events endpoint `POST /api/hooks/slack` (URL verification + `app_mention`,
   signature-checked with `slack_signing_secret`). Replies/reports go through
-  `chat.postMessage` with `slack_bot_token`.
+  `chat.postMessage` with the installing workspace's bot token.
 
-  **Add to Slack** — the Settings page has a one-click install button. Create
-  the Slack app at api.slack.com → "From a manifest" using the ready-made
+  **Add to Slack** — any user installs Varda into their own workspace with the
+  button in Settings (also offered during onboarding). Create the Slack app
+  once at api.slack.com → "From a manifest" using the ready-made
   `GET /api/slack/manifest.json`, set `SLACK_CLIENT_ID`/`SLACK_CLIENT_SECRET`
-  (env or Settings), then click the button: the OAuth v2 flow
-  (`/api/oauth/slack/start` → `…/callback`) stores the workspace's bot token,
-  team name and default report channel automatically. The OAuth redirect goes
-  through the browser, so the flow works on localhost too.
+  in `.env`/fly secrets (app credentials are env-only, never editable in the
+  UI — same for `SLACK_APP_TOKEN`/`SLACK_SIGNING_SECRET`), then each workspace
+  install via the OAuth v2 flow (`/api/oauth/slack/start` → `…/callback`)
+  lands as a row in
+  `slack_installations` — bot token, team name and default channel per
+  workspace, so multiple workspaces can be connected at once. Events are
+  routed by `team_id`, replies and reports use that workspace's token, and
+  each install can be tested/disconnected individually in Settings. The OAuth
+  redirect goes through the browser, so the flow works on localhost too. The
+  manual `slack_bot_token`/`slack_channel` settings remain as a
+  single-workspace fallback.
 - **Resend** — reports sent via the Resend e-mail API. Set `RESEND_API_KEY`
   (plus optional `RESEND_FROM`/`RESEND_TO`) in `.env`/fly secrets. The default
   sender is `Varda <investigacoes@varda.vilverin.com>` — a verified domain is

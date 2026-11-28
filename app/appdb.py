@@ -135,7 +135,19 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE TABLE IF NOT EXISTS oauth_states (
     state      TEXT PRIMARY KEY,
     provider   TEXT NOT NULL,
+    payload    TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS slack_installations (
+    team_id           TEXT PRIMARY KEY,
+    team_name         TEXT,
+    bot_token         TEXT NOT NULL DEFAULT '',
+    bot_user_id       TEXT,
+    default_channel   TEXT,
+    installer_user_id TEXT,
+    created_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 """
 
@@ -212,6 +224,11 @@ def connect_app(db_path: Path = APP_DB_PATH) -> sqlite3.Connection:
 
 
 def _add_columns(conn: sqlite3.Connection, table: str, columns: dict[str, str]) -> None:
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone()
+    if not exists:
+        return  # created later (e.g. datasets in _migrate_channel_checks)
     existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
     for name, decl in columns.items():
         if name not in existing:
@@ -221,6 +238,7 @@ def _add_columns(conn: sqlite3.Connection, table: str, columns: dict[str, str]) 
 def ensure_app_db(db_path: Path = APP_DB_PATH) -> sqlite3.Connection:
     conn = connect_app(db_path)
     conn.executescript(SCHEMA)
+    _migrate_channel_checks(conn)  # creates tables not in SCHEMA (e.g. datasets)
     _add_columns(conn, "investigations", {
         "schedule_id": "TEXT",
         "user_id": "TEXT",
@@ -228,8 +246,30 @@ def ensure_app_db(db_path: Path = APP_DB_PATH) -> sqlite3.Connection:
     })
     _add_columns(conn, "datasets", {"user_id": "TEXT"})
     _add_columns(conn, "schedules", {"user_id": "TEXT", "dataset": "TEXT"})
-    _migrate_channel_checks(conn)
+    _add_columns(conn, "oauth_states", {"payload": "TEXT"})
+    _migrate_slack_install(conn)
     return conn
+
+
+def _migrate_slack_install(conn: sqlite3.Connection) -> None:
+    """Installs done before slack_installations existed live in settings —
+    copy them into the table once so events route per workspace."""
+    team_id = get_setting(conn, "slack_team_id")
+    token = get_setting(conn, "slack_bot_token")
+    if not (team_id and token):
+        return
+    exists = conn.execute(
+        "SELECT 1 FROM slack_installations WHERE team_id = ?", (team_id,)
+    ).fetchone()
+    if exists:
+        return
+    conn.execute(
+        "INSERT INTO slack_installations "
+        "(team_id, team_name, bot_token, default_channel) VALUES (?, ?, ?, ?)",
+        (team_id, get_setting(conn, "slack_team_name") or None, token,
+         get_setting(conn, "slack_channel") or None),
+    )
+    conn.commit()
 
 
 def dicts(cursor: sqlite3.Cursor) -> list[dict]:
@@ -672,22 +712,80 @@ def delete_session(conn: sqlite3.Connection, token: str | None) -> None:
         )
 
 
-def create_oauth_state(conn: sqlite3.Connection, provider: str) -> str:
+def create_oauth_state(
+    conn: sqlite3.Connection, provider: str,
+    state: str | None = None, payload: dict | None = None,
+) -> str:
+    """Insert a CSRF state; `payload` rides along and comes back on pop
+    (Slack uses it for the post-install redirect + installer identity)."""
     conn.execute("DELETE FROM oauth_states WHERE created_at < "
                  "strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day')")
-    state = secrets.token_urlsafe(24)
+    state = state or secrets.token_urlsafe(24)
     conn.execute(
-        "INSERT INTO oauth_states (state, provider) VALUES (?, ?)", (state, provider))
+        "INSERT INTO oauth_states (state, provider, payload) VALUES (?, ?, ?)",
+        (state, provider, json.dumps(payload) if payload else None))
     return state
 
 
-def pop_oauth_state(conn: sqlite3.Connection, provider: str, state: str) -> bool:
-    """Consume a CSRF state: True when it exists, matches the provider and is
-    fresh (< TTL). Deletes it either way so it can't be replayed."""
+def pop_oauth_state(conn: sqlite3.Connection, provider: str, state: str) -> dict | None:
+    """Consume a CSRF state: {payload} when it exists, matches the provider
+    and is fresh (< TTL), else None. Deletes it either way so it can't be
+    replayed."""
     row = conn.execute(
-        "SELECT 1 FROM oauth_states WHERE state = ? AND provider = ? AND "
+        "SELECT payload FROM oauth_states WHERE state = ? AND provider = ? AND "
         "created_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?)",
         (state, provider, f"-{OAUTH_STATE_TTL_MINUTES} minutes"),
     ).fetchone()
     conn.execute("DELETE FROM oauth_states WHERE state = ?", (state,))
-    return row is not None
+    if row is None:
+        return None
+    try:
+        return {"payload": json.loads(row["payload"]) if row["payload"] else None}
+    except json.JSONDecodeError:
+        return {"payload": None}
+
+
+# --- slack installations (one row per workspace that ran "Add to Slack") ---
+
+def upsert_slack_installation(
+    conn: sqlite3.Connection,
+    team_id: str,
+    team_name: str | None = None,
+    bot_token: str = "",
+    bot_user_id: str | None = None,
+    default_channel: str | None = None,
+    installer_user_id: str | None = None,
+) -> None:
+    conn.execute(
+        "INSERT INTO slack_installations "
+        "(team_id, team_name, bot_token, bot_user_id, default_channel, installer_user_id) "
+        "VALUES (?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(team_id) DO UPDATE SET "
+        "team_name = excluded.team_name, "
+        "bot_token = CASE WHEN excluded.bot_token != '' THEN excluded.bot_token "
+        "                 ELSE slack_installations.bot_token END, "
+        "bot_user_id = COALESCE(excluded.bot_user_id, slack_installations.bot_user_id), "
+        "default_channel = COALESCE(excluded.default_channel, slack_installations.default_channel), "
+        "installer_user_id = COALESCE(excluded.installer_user_id, slack_installations.installer_user_id), "
+        "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+        (team_id, team_name, bot_token, bot_user_id, default_channel, installer_user_id),
+    )
+
+
+def get_slack_installation(conn: sqlite3.Connection, team_id: str) -> dict | None:
+    row = conn.execute(
+        "SELECT * FROM slack_installations WHERE team_id = ?", (team_id,)
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def list_slack_installations(conn: sqlite3.Connection) -> list[dict]:
+    return dicts(conn.execute(
+        "SELECT * FROM slack_installations ORDER BY updated_at DESC"
+    ))
+
+
+def delete_slack_installation(conn: sqlite3.Connection, team_id: str) -> bool:
+    cur = conn.execute(
+        "DELETE FROM slack_installations WHERE team_id = ?", (team_id,))
+    return cur.rowcount > 0

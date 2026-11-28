@@ -39,6 +39,14 @@ SETTING_KEYS: dict[str, bool] = {
 SECRET_KEYS = {k for k, secret in SETTING_KEYS.items() if secret}
 ALL_KEYS = list(SETTING_KEYS)
 
+# App-level Slack credentials belong to the operator, not the end user —
+# they come from env (.env / fly secrets), are never writable via the API,
+# and env values overwrite the settings row on every boot.
+ENV_ONLY_KEYS = {
+    "slack_client_id", "slack_client_secret",
+    "slack_app_token", "slack_signing_secret",
+}
+
 
 def mask(value: str) -> str:
     if not value:
@@ -60,6 +68,7 @@ def public_view(settings: dict[str, str]) -> dict[str, dict]:
             "set": bool(val),
             "secret": key in SECRET_KEYS,
             "value": mask(val) if key in SECRET_KEYS else val,
+            "env": key in ENV_ONLY_KEYS,
         }
     return out
 
@@ -71,11 +80,11 @@ except ImportError:  # running with app/ itself on sys.path (uvicorn api:app)
 
 
 def apply_updates(conn, updates: dict[str, str]) -> list[str]:
-    """Persist keys present in `updates`; unknown keys are ignored.
-    Returns the list of keys actually written."""
+    """Persist keys present in `updates`; unknown and env-managed keys are
+    ignored. Returns the list of keys actually written."""
     written = []
     for key, value in updates.items():
-        if key not in SETTING_KEYS:
+        if key not in SETTING_KEYS or key in ENV_ONLY_KEYS:
             continue
         appdb.set_setting(conn, key, str(value).strip())
         written.append(key)
@@ -103,14 +112,17 @@ ENV_KEYS = {
 
 
 def bootstrap_env(conn) -> list[str]:
-    """Write env-provided values into empty settings slots (DB stays the
-    source of truth — the UI value wins once set)."""
+    """Write env-provided values into settings. App-level keys in
+    ENV_ONLY_KEYS are env-authoritative — overwritten on every boot.
+    Other keys seed empty slots only (the UI value wins once set)."""
     import os
 
     seeded = []
     for env_key, key in ENV_KEYS.items():
         value = os.environ.get(env_key, "").strip()
-        if value and not appdb.get_setting(conn, key):
+        if not value:
+            continue
+        if key in ENV_ONLY_KEYS or not appdb.get_setting(conn, key):
             appdb.set_setting(conn, key, value)
             seeded.append(key)
     if seeded:

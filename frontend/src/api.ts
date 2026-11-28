@@ -227,10 +227,23 @@ export interface SettingView {
   set: boolean
   secret: boolean
   value: string
+  /** managed by environment variables — not editable via the API/UI */
+  env?: boolean
+}
+
+export interface SlackInstallation {
+  team_id: string
+  team_name: string | null
+  bot_user_id: string | null
+  default_channel: string | null
+  installer_user_id: string | null
+  created_at: string
+  updated_at: string
 }
 
 export interface IntegrationSettings {
   settings: Record<string, SettingView>
+  slack_installations?: SlackInstallation[]
   runtime: { socket_mode_running: boolean; scheduler_running?: boolean }
   urls?: { base: string; slack_hook: string; slack_manifest: string }
 }
@@ -429,9 +442,14 @@ export const updateIntegrationSettings = (updates: Record<string, string>) =>
     'PUT',
   )
 
-export const testIntegration = (channel: Channel) =>
+export const testIntegration = (
+  channel: Channel,
+  opts: { team_id?: string; target?: string } = {},
+) =>
   post<{ status: string; error?: string } & Record<string, unknown>>('/api/settings/test', {
     channel,
+    team_id: opts.team_id ?? null,
+    target: opts.target ?? null,
   })
 
 // "Add to Slack" — plain link to the OAuth start (full-page redirect is intended)
@@ -440,6 +458,11 @@ export const SLACK_INSTALL_URL = '/api/oauth/slack/start'
 export const slackInstallUrl = (next?: string) =>
   next ? `${SLACK_INSTALL_URL}?next=${encodeURIComponent(next)}` : SLACK_INSTALL_URL
 
+// uninstall one workspace install
+export const disconnectSlack = (teamId: string) =>
+  post<{ ok: boolean }>('/api/settings/slack/disconnect', { team_id: teamId })
+
+// clear the manual credentials under "advanced" (no team_id = legacy path)
 export const disconnectIntegration = (channel: 'slack') =>
   post<{ ok: boolean }>(`/api/settings/${channel}/disconnect`, {})
 
