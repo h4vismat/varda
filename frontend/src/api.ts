@@ -437,6 +437,9 @@ export const testIntegration = (channel: Channel) =>
 // "Add to Slack" — plain link to the OAuth start (full-page redirect is intended)
 export const SLACK_INSTALL_URL = '/api/oauth/slack/start'
 
+export const slackInstallUrl = (next?: string) =>
+  next ? `${SLACK_INSTALL_URL}?next=${encodeURIComponent(next)}` : SLACK_INSTALL_URL
+
 export const disconnectIntegration = (channel: 'slack') =>
   post<{ ok: boolean }>(`/api/settings/${channel}/disconnect`, {})
 
@@ -495,6 +498,7 @@ export interface MeResponse {
   authenticated: boolean
   onboarded: boolean
   dataset: string | null
+  slack: { configured: boolean; team: string | null }
   user: {
     name: string | null
     email: string | null

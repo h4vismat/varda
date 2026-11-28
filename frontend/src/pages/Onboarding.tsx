@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { Navigate, useNavigate } from 'react-router-dom'
-import { Database, FlaskConical } from 'lucide-react'
-import { completeOnboarding, testConnection } from '../api'
+import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
+import { Database, FlaskConical, MessageSquare } from 'lucide-react'
+import { completeOnboarding, slackInstallUrl, testConnection } from '../api'
 import { useAuth } from '../auth/AuthContext'
 import { Splash } from '../components/States'
 
@@ -11,6 +11,8 @@ const input =
 export default function Onboarding() {
   const { me, loading, refresh } = useAuth()
   const navigate = useNavigate()
+  const [params] = useSearchParams()
+  const installedSlack = params.get('installed') === 'slack'
 
   const [name, setName] = useState('')
   const [dsn, setDsn] = useState('')
@@ -155,9 +157,46 @@ export default function Onboarding() {
           </div>
         </div>
 
-        {error && (
+        {(me.slack.configured || me.slack.team) && (
+          <div className="mt-4 bg-white border border-edge rounded-2xl px-6 py-4 flex items-center gap-4">
+            <div className="w-9 h-9 rounded-lg bg-surface border border-edge flex items-center justify-center text-ink shrink-0">
+              <MessageSquare size={16} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <h2 className="text-sm font-medium text-ink">Slack — opcional</h2>
+              <p className="text-xs text-muted mt-0.5 leading-relaxed">
+                {me.slack.team
+                  ? 'Menções a @Varda abrem investigações e os relatórios voltam no canal.'
+                  : 'Mencione @Varda no workspace para abrir investigações; os relatórios voltam no canal. Dá para conectar depois em Configurações.'}
+              </p>
+            </div>
+            {me.slack.team ? (
+              <span className="text-[11px] text-muted shrink-0">
+                conectado a <span className="text-ink font-medium">{me.slack.team}</span>
+              </span>
+            ) : (
+              <a href={slackInstallUrl('/onboarding')} className="shrink-0">
+                <img
+                  alt="Add to Slack"
+                  height="32"
+                  width="111"
+                  src="https://platform.slack-edge.com/img/add_to_slack.png"
+                  srcSet="https://platform.slack-edge.com/img/add_to_slack.png 1x, https://platform.slack-edge.com/img/add_to_slack@2x.png 2x"
+                />
+              </a>
+            )}
+          </div>
+        )}
+
+        {installedSlack && (
+          <div className="mt-4 text-xs text-green-800 bg-green-50 border border-green-200 rounded-lg px-3 py-2 max-w-3xl mx-auto">
+            Slack conectado — escolha a fonte de dados para começar.
+          </div>
+        )}
+
+        {(error || params.get('error')) && (
           <div className="mt-4 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 whitespace-pre-line max-w-3xl mx-auto">
-            {error}
+            {error || params.get('error')}
           </div>
         )}
 
