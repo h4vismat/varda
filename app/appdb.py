@@ -712,6 +712,64 @@ def delete_session(conn: sqlite3.Connection, token: str | None) -> None:
         )
 
 
+def delete_user(conn: sqlite3.Connection, user_id: str) -> list[str]:
+    """Delete a user and everything they own: sessions, schedules, imported
+    datasets (registry rows), investigations with their hypotheses, steps,
+    reports and deliveries, then the user row. Returns the db paths of the
+    removed datasets so the caller can delete the files after commit."""
+    inv_ids = [
+        r["investigation_id"]
+        for r in conn.execute(
+            "SELECT investigation_id FROM investigations WHERE user_id = ?",
+            (user_id,),
+        )
+    ]
+    if inv_ids:
+        marks = ",".join("?" for _ in inv_ids)
+        rep_ids = [
+            r["report_id"]
+            for r in conn.execute(
+                f"SELECT report_id FROM reports WHERE investigation_id IN ({marks})",
+                inv_ids,
+            )
+        ]
+        if rep_ids:
+            conn.execute(
+                f"DELETE FROM delivery_log WHERE report_id IN "
+                f"({','.join('?' for _ in rep_ids)})",
+                rep_ids,
+            )
+        conn.execute(
+            f"DELETE FROM delivery_log WHERE investigation_id IN ({marks})", inv_ids)
+        conn.execute(f"DELETE FROM reports WHERE investigation_id IN ({marks})", inv_ids)
+        conn.execute(
+            f"DELETE FROM investigation_steps WHERE investigation_id IN ({marks})",
+            inv_ids,
+        )
+        conn.execute(
+            f"DELETE FROM hypotheses WHERE investigation_id IN ({marks})", inv_ids)
+        conn.execute(
+            f"DELETE FROM investigation_accounts WHERE investigation_id IN ({marks})",
+            inv_ids,
+        )
+        conn.execute("DELETE FROM investigations WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM schedules WHERE user_id = ?", (user_id,))
+    dataset_paths = [
+        r["path"]
+        for r in conn.execute(
+            "SELECT path FROM datasets WHERE user_id = ?", (user_id,))
+    ]
+    conn.execute("DELETE FROM datasets WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+    conn.execute(
+        "UPDATE slack_installations SET installer_user_id = NULL "
+        "WHERE installer_user_id = ?",
+        (user_id,),
+    )
+    conn.execute("DELETE FROM users WHERE user_id = ?", (user_id,))
+    return dataset_paths
+
+
 def create_oauth_state(
     conn: sqlite3.Connection, provider: str,
     state: str | None = None, payload: dict | None = None,

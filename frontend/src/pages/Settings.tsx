@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
+  deleteAccount,
   disconnectIntegration,
   disconnectSlack,
   getDeliveries,
@@ -13,6 +14,7 @@ import {
   type Delivery,
   type IntegrationSettings,
 } from '../api'
+import { useAuth } from '../auth/AuthContext'
 import { ErrorState, Skeleton } from '../components/States'
 import { channelLabel, deliveryStatusLabel, deliveryStatusPill, fmtDateTime } from '../lib/format'
 
@@ -79,7 +81,10 @@ export default function Settings() {
   const [simResult, setSimResult] = useState<{ reply: string; investigation_id: string } | null>(null)
   const [simBusy, setSimBusy] = useState(false)
   const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [searchParams, setSearchParams] = useSearchParams()
+  const { me } = useAuth()
 
   const load = () =>
     Promise.all([getIntegrationSettings(), getDeliveries()])
@@ -189,6 +194,18 @@ export default function Settings() {
       setSimResult({ reply: `falhou: ${e}`, investigation_id: '' })
     } finally {
       setSimBusy(false)
+    }
+  }
+
+  const removeAccount = async () => {
+    if (deleting) return
+    setDeleting(true)
+    try {
+      await deleteAccount()
+      window.location.assign('/login')
+    } catch (e) {
+      setMsg((m) => ({ ...m, delete_account: `falhou: ${e}` }))
+      setDeleting(false)
     }
   }
 
@@ -499,6 +516,46 @@ export default function Settings() {
           <div className="p-6 text-sm text-muted text-center">Nenhuma entrega ainda.</div>
         )}
       </section>
+
+      {me?.authenticated && (
+        <section className="bg-white border border-red/30 rounded-xl p-5 space-y-3">
+          <h2 className="font-serif text-lg font-light text-ink">Conta</h2>
+          <p className="text-xs text-muted">
+            Conectado como {me.user?.name || me.user?.email} ({me.user?.provider}). Excluir a
+            conta apaga seus datasets importados, investigações e agendamentos — irreversível.
+          </p>
+          {confirmDelete ? (
+            <div className="flex items-center gap-3 flex-wrap">
+              <span className="text-xs text-red">Tem certeza?</span>
+              <button
+                onClick={removeAccount}
+                disabled={deleting}
+                className="text-xs bg-red text-white font-semibold rounded-lg px-4 py-1.5 hover:brightness-95 disabled:opacity-40"
+              >
+                {deleting ? 'Excluindo…' : 'Excluir definitivamente'}
+              </button>
+              <button
+                onClick={() => setConfirmDelete(false)}
+                className="text-xs border border-edge rounded-lg px-3 py-1.5 text-muted hover:border-blue/60"
+              >
+                Cancelar
+              </button>
+              {msg.delete_account && (
+                <span className="text-[11px] text-muted">{msg.delete_account}</span>
+              )}
+            </div>
+          ) : (
+            <div>
+              <button
+                onClick={() => setConfirmDelete(true)}
+                className="text-xs border border-edge rounded-lg px-3 py-1.5 text-muted hover:border-red/60 hover:text-red"
+              >
+                Excluir conta
+              </button>
+            </div>
+          )}
+        </section>
+      )}
     </div>
   )
 }
