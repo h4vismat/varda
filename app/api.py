@@ -52,6 +52,7 @@ def stats():
             "description": desc,
             "typology": by_pattern.get(p, {}).get("typology"),
             "alerts": by_pattern.get(p, {}).get("n", 0),
+            "n_high": by_pattern.get(p, {}).get("n_high", 0),
             "total_minor": by_pattern.get(p, {}).get("total_minor", 0),
         }
         for p, desc in db.PATTERN_DESCRIPTIONS.items()

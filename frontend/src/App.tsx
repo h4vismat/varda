@@ -14,7 +14,7 @@ export default function App() {
 
   return (
     <ChatProvider scope={scope}>
-      <div className="flex h-screen bg-ink text-slate-200 overflow-hidden">
+      <div className="flex h-screen bg-bg text-ink overflow-hidden">
         <NavRail />
         <main className="flex-1 overflow-y-auto">
           <Routes>

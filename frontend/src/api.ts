@@ -15,6 +15,7 @@ export interface PatternStat {
   description: string
   typology: string | null
   alerts: number
+  n_high: number
   total_minor: number
 }
 

@@ -3,8 +3,9 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { getAlerts, type Alert, type Verdict } from '../api'
 import { MessageSquare } from 'lucide-react'
 import { useChat } from '../chat/ChatContext'
+import Mascot from '../components/Mascot'
 import { ErrorState, Skeleton } from '../components/States'
-import { brl, fmtDateTime, patternTitle, severityDot, severityLabel, shortId, verdictLabel } from '../lib/format'
+import { brl, fmtDateTime, patternTitle, severityLabel, severityPill, shortId, verdictLabel, verdictPill } from '../lib/format'
 
 const PATTERNS = [
   'fan_in',
@@ -16,23 +17,17 @@ const PATTERNS = [
   'self_transfer',
 ]
 
-const VERDICT_STYLE: Record<Verdict, string> = {
-  escalate: 'text-danger border-danger/40 bg-danger/10',
-  dismiss: 'text-ok border-ok/40 bg-ok/10',
-  inconclusive: 'text-warn border-warn/40 bg-warn/10',
-}
-
 function VerdictBadge({ verdict }: { verdict: Verdict | null }) {
-  if (!verdict) return <span className="text-slate-600 text-xs">—</span>
+  if (!verdict) return <span className="text-muted text-xs">—</span>
   return (
-    <span className={`text-[10px] font-semibold uppercase tracking-wider border rounded px-1.5 py-0.5 ${VERDICT_STYLE[verdict]}`}>
+    <span className={`text-[10px] font-semibold uppercase tracking-wider border rounded px-1.5 py-0.5 ${verdictPill(verdict)}`}>
       {verdictLabel(verdict)}
     </span>
   )
 }
 
 const select =
-  'bg-panel-2 border border-edge rounded-lg px-3 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-accent/60'
+  'bg-surface border border-edge rounded-lg px-3 py-1.5 text-sm text-ink focus:outline-none focus:border-blue/60'
 
 export default function Alerts() {
   const [params, setParams] = useSearchParams()
@@ -72,13 +67,13 @@ export default function Alerts() {
     <div className="max-w-6xl mx-auto px-8 py-7">
       <header className="flex items-end justify-between mb-5">
         <div>
-          <h1 className="font-serif text-2xl font-light text-slate-100">Fila de alertas</h1>
-          <p className="text-sm text-slate-500 mt-1">
+          <h1 className="font-serif text-2xl font-light text-ink">Fila de alertas</h1>
+          <p className="text-sm text-muted mt-1">
             {alerts ? `${alerts.length} alertas` : 'Carregando…'} · ordenados por score
             {alerts && verdict === '' && (
               <button
                 onClick={() => setParam('verdict', 'unassessed')}
-                className="ml-2 text-[11px] border border-warn/40 text-warn bg-warn/10 rounded px-1.5 py-0.5 hover:bg-warn/20"
+                className="ml-2 text-[11px] border border-yellow text-ink bg-yellow-tint rounded px-1.5 py-0.5 hover:brightness-95"
               >
                 {unassessed} não avaliados
               </button>
@@ -114,10 +109,10 @@ export default function Alerts() {
         </div>
       </header>
 
-      <div className="bg-panel border border-edge rounded-xl overflow-hidden">
+      <div className="bg-white border border-edge rounded-xl overflow-hidden">
         <table className="w-full text-sm">
           <thead>
-            <tr className="text-[10px] uppercase tracking-wider text-slate-500 border-b border-edge">
+            <tr className="text-[10px] uppercase tracking-wider text-muted border-b border-edge">
               <th className="text-left px-4 py-2.5 font-medium">Severidade</th>
               <th className="text-left px-4 py-2.5 font-medium">Padrão</th>
               <th className="text-left px-4 py-2.5 font-medium">Alerta</th>
@@ -134,22 +129,21 @@ export default function Alerts() {
               <tr
                 key={a.alert_id}
                 onClick={() => navigate(`/alerts/${a.alert_id}`)}
-                className="group border-b border-edge/50 hover:bg-panel-2 cursor-pointer transition-colors"
+                className="group border-b border-edge/50 hover:bg-surface cursor-pointer transition-colors"
               >
                 <td className="px-4 py-2.5">
-                  <span className="flex items-center gap-2">
-                    <span className={`w-2 h-2 rounded-full ${severityDot(a.severity)}`} />
-                    <span className="text-xs capitalize text-slate-400">{severityLabel(a.severity)}</span>
+                  <span className={`text-[10px] font-semibold uppercase tracking-wider border rounded-full px-2 py-0.5 ${severityPill(a.severity)}`}>
+                    {severityLabel(a.severity)}
                   </span>
                 </td>
-                <td className="px-4 py-2.5 text-slate-200">{patternTitle(a.pattern)}</td>
-                <td className="px-4 py-2.5 font-mono text-xs text-teal">{shortId(a.alert_id, 16)}</td>
-                <td className="px-4 py-2.5 text-right font-mono text-xs text-slate-400">
+                <td className="px-4 py-2.5 text-ink">{patternTitle(a.pattern)}</td>
+                <td className="px-4 py-2.5 font-mono text-xs text-blue">{shortId(a.alert_id, 16)}</td>
+                <td className="px-4 py-2.5 text-right font-mono text-xs text-muted">
                   {a.score?.toFixed(2) ?? '—'}
                 </td>
-                <td className="px-4 py-2.5 text-right font-mono text-xs text-slate-400">{a.n_movements}</td>
-                <td className="px-4 py-2.5 text-right text-slate-200">{brl(a.total_amount_minor)}</td>
-                <td className="px-4 py-2.5 text-xs text-slate-500 font-mono">
+                <td className="px-4 py-2.5 text-right font-mono text-xs text-muted">{a.n_movements}</td>
+                <td className="px-4 py-2.5 text-right text-ink">{brl(a.total_amount_minor)}</td>
+                <td className="px-4 py-2.5 text-xs text-muted font-mono">
                   {fmtDateTime(a.window_start ?? '')}
                 </td>
                 <td className="px-4 py-2.5"><VerdictBadge verdict={a.latest_verdict} /></td>
@@ -160,7 +154,7 @@ export default function Alerts() {
                       e.stopPropagation()
                       setScope(a.alert_id)
                     }}
-                    className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-accent transition-opacity"
+                    className="opacity-0 group-hover:opacity-100 text-muted hover:text-blue transition-opacity"
                   >
                     <MessageSquare size={15} />
                   </button>
@@ -170,7 +164,10 @@ export default function Alerts() {
           </tbody>
         </table>
         {alerts?.length === 0 && (
-          <div className="p-8 text-center text-sm text-slate-500">Nenhum alerta corresponde aos filtros.</div>
+          <div className="p-8 text-center text-sm text-muted flex flex-col items-center gap-2">
+            <Mascot size={56} />
+            Nenhum alerta corresponde aos filtros.
+          </div>
         )}
       </div>
     </div>

@@ -185,7 +185,8 @@ def account_counterparties(
 
 def alerts_by_pattern(conn: sqlite3.Connection) -> list[dict]:
     return dicts(conn.execute(
-        """SELECT pattern, typology, severity, COUNT(*) AS n,
+        """SELECT pattern, MIN(typology) AS typology, COUNT(*) AS n,
+                  SUM(severity = 'high') AS n_high,
                   SUM(total_amount_minor) AS total_minor
            FROM alerts GROUP BY pattern ORDER BY n DESC, pattern"""
     ))

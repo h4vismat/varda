@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useChat, type ChatMessage } from '../chat/ChatContext'
+import Mascot from './Mascot'
 import type { ChatEvent } from '../api'
 import { shortId } from '../lib/format'
 
@@ -27,13 +28,13 @@ function EvidenceCard({ ev }: { ev: ChatEvent }) {
     return (
       <button
         onClick={() => setOpen(!open)}
-        className="block w-full text-left text-[11px] bg-panel-2 border border-edge rounded px-2 py-1.5 hover:border-accent/50 transition-colors"
+        className="block w-full text-left text-[11px] bg-white border border-edge rounded px-2 py-1.5 hover:border-blue/50 transition-colors"
       >
-        <span className="text-teal">◈</span>{' '}
-        <span className="font-mono text-accent">{ev.name}</span>
-        <span className="font-mono text-slate-500">({args})</span>
+        <span className="text-blue">◈</span>{' '}
+        <span className="font-mono text-blue">{ev.name}</span>
+        <span className="font-mono text-muted">({args})</span>
         {open && (
-          <pre className="mt-1 text-slate-400 whitespace-pre-wrap">{JSON.stringify(ev.args, null, 2)}</pre>
+          <pre className="mt-1 text-muted whitespace-pre-wrap">{JSON.stringify(ev.args, null, 2)}</pre>
         )}
       </button>
     )
@@ -42,15 +43,15 @@ function EvidenceCard({ ev }: { ev: ChatEvent }) {
     return (
       <button
         onClick={() => setOpen(!open)}
-        className="block w-full text-left text-[11px] bg-panel border border-edge/60 rounded px-2 py-1 hover:border-edge transition-colors"
+        className="block w-full text-left text-[11px] bg-white border border-edge/60 rounded px-2 py-1 hover:border-edge transition-colors"
       >
-        <span className="text-slate-500">↳ resultado</span>
-        {open && <pre className="mt-1 text-slate-400 whitespace-pre-wrap">{summarize(ev.result)}</pre>}
+        <span className="text-muted">↳ resultado</span>
+        {open && <pre className="mt-1 text-muted whitespace-pre-wrap">{summarize(ev.result)}</pre>}
       </button>
     )
   }
   if (ev.type === 'error') {
-    return <div className="text-[11px] text-danger bg-danger/10 rounded px-2 py-1">{ev.text}</div>
+    return <div className="text-[11px] text-red bg-red-tint rounded px-2 py-1">{ev.text}</div>
   }
   return null
 }
@@ -58,7 +59,7 @@ function EvidenceCard({ ev }: { ev: ChatEvent }) {
 function Message({ msg }: { msg: ChatMessage }) {
   if (msg.role === 'user') {
     return (
-      <div className="self-end max-w-[85%] bg-accent/10 border border-accent/30 rounded-lg px-3 py-2 text-sm text-amber-100">
+      <div className="self-end max-w-[85%] bg-yellow-tint border border-yellow rounded-lg px-3 py-2 text-sm text-ink">
         {msg.content}
       </div>
     )
@@ -75,13 +76,13 @@ function Message({ msg }: { msg: ChatMessage }) {
       )}
       {msg.content && (
         <div className="group relative">
-          <div className="text-sm text-slate-200 prose-sm prose-invert max-w-none [&_h1]:text-base [&_h2]:text-sm [&_h3]:text-sm [&_code]:text-accent [&_code]:font-mono [&_table]:text-xs [&_th]:border-b [&_th]:border-edge [&_th]:px-2 [&_th]:py-1 [&_td]:px-2 [&_td]:py-1 [&_td]:border-b [&_td]:border-edge/40">
+          <div className="text-sm text-ink prose-sm prose-invert max-w-none [&_h1]:text-base [&_h2]:text-sm [&_h3]:text-sm [&_code]:text-blue [&_code]:font-mono [&_table]:text-xs [&_th]:border-b [&_th]:border-edge [&_th]:px-2 [&_th]:py-1 [&_td]:px-2 [&_td]:py-1 [&_td]:border-b [&_td]:border-edge/40">
             <Markdown remarkPlugins={[remarkGfm]}>{msg.content}</Markdown>
           </div>
           {!msg.streaming && (
             <button
               onClick={() => navigator.clipboard.writeText(msg.content)}
-              className="absolute -top-1 right-0 opacity-0 group-hover:opacity-100 text-[10px] text-slate-500 hover:text-accent transition-opacity"
+              className="absolute -top-1 right-0 opacity-0 group-hover:opacity-100 text-[10px] text-muted hover:text-blue transition-opacity"
               title="Copiar resposta"
             >
               ⧉ copiar
@@ -90,7 +91,7 @@ function Message({ msg }: { msg: ChatMessage }) {
         </div>
       )}
       {msg.streaming && !msg.content && evCards.length === 0 && (
-        <div className="text-xs text-slate-500 pulse-dot">● pensando…</div>
+        <div className="flex items-center gap-2 text-xs text-muted"><Mascot size={34} scanning /> investigando…</div>
       )}
     </div>
   )
@@ -126,20 +127,20 @@ export default function ChatSidebar() {
   }
 
   return (
-    <aside className="w-[380px] shrink-0 border-l border-edge bg-panel flex flex-col">
+    <aside className="w-[380px] shrink-0 border-l border-edge bg-surface flex flex-col">
       <div className="px-4 py-3 border-b border-edge">
-        <div className="text-sm font-semibold tracking-wide text-slate-100">Investigador</div>
-        <div className="text-[11px] text-slate-500">
+        <div className="text-sm font-semibold tracking-wide text-ink">Investigador</div>
+        <div className="text-[11px] text-muted">
           {scope === 'global' ? (
             'Pergunte sobre o dataset ou qualquer alerta'
           ) : (
             <span className="inline-flex items-center gap-1">
-              Escopo: <span className="font-mono text-accent">{shortId(scope)}</span>
+              Escopo: <span className="font-mono text-blue">{shortId(scope)}</span>
               {overridden && (
                 <button
                   onClick={() => setScope(null)}
                   title="Limpar escopo — voltar ao chat global"
-                  className="text-slate-500 hover:text-slate-200 leading-none"
+                  className="text-muted hover:text-ink leading-none"
                 >
                   ×
                 </button>
@@ -151,7 +152,8 @@ export default function ChatSidebar() {
 
       <div className="flex-1 overflow-y-auto px-3 py-3 flex flex-col gap-3">
         {messages.length === 0 && (
-          <div className="text-xs text-slate-500 space-y-2 mt-2">
+          <div className="text-xs text-muted space-y-2 mt-2">
+            <div className="flex justify-center py-2"><Mascot size={72} /></div>
             <p>O investigador pode consultar o dataset ao vivo com ferramentas — cada consulta vira um cartão de evidência.</p>
             <div className="space-y-1">
               {(scope === 'global'
@@ -170,7 +172,7 @@ export default function ChatSidebar() {
                   key={q}
                   onClick={() => send(q)}
                   disabled={running}
-                  className="block w-full text-left bg-panel-2 hover:bg-edge/60 border border-edge/50 rounded px-2 py-1.5 text-slate-400 hover:text-slate-200 transition-colors disabled:opacity-40"
+                  className="block w-full text-left bg-white hover:bg-surface border border-edge rounded-full px-3 py-1.5 text-muted hover:text-ink transition-colors disabled:opacity-40"
                 >
                   {q}
                 </button>
@@ -192,12 +194,12 @@ export default function ChatSidebar() {
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && submit()}
             placeholder="Pergunte ao investigador…  ( / )"
-            className="flex-1 bg-panel-2 border border-edge rounded-lg px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-accent/60"
+            className="flex-1 bg-white border border-edge rounded-lg px-3 py-2 text-sm text-ink placeholder:text-muted focus:outline-none focus:border-blue/60"
           />
           <button
             onClick={submit}
             disabled={running || !input.trim()}
-            className="bg-accent text-ink font-semibold text-sm rounded-lg px-4 disabled:opacity-40 hover:bg-amber-300 transition-colors"
+            className="bg-yellow text-ink font-semibold text-sm rounded-lg px-4 disabled:opacity-40 hover:brightness-95 transition-colors"
           >
             Enviar
           </button>
