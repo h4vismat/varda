@@ -1,4 +1,6 @@
+import { useState } from 'react'
 import { Route, Routes, useLocation } from 'react-router-dom'
+import { MessageSquare } from 'lucide-react'
 import ChatSidebar from './components/ChatSidebar'
 import NavRail from './components/NavRail'
 import { ChatProvider } from './chat/ChatContext'
@@ -15,6 +17,11 @@ export default function App() {
   const { pathname } = useLocation()
   const match = pathname.match(/^\/alerts\/(.+)/)
   const scope = match ? match[1] : 'global'
+  const [chatOpen, setChatOpen] = useState(() => localStorage.getItem('chatOpen') !== '0')
+  const toggleChat = (v: boolean) => {
+    setChatOpen(v)
+    localStorage.setItem('chatOpen', v ? '1' : '0')
+  }
 
   return (
     <ChatProvider scope={scope}>
@@ -32,7 +39,18 @@ export default function App() {
             <Route path="/settings" element={<Settings />} />
           </Routes>
         </main>
-        <ChatSidebar />
+        {chatOpen ? (
+          <ChatSidebar onClose={() => toggleChat(false)} />
+        ) : (
+          <button
+            onClick={() => toggleChat(true)}
+            title="Abrir investigador"
+            className="w-11 shrink-0 border-l border-edge bg-surface flex flex-col items-center gap-2 pt-3 text-muted hover:text-blue transition-colors"
+          >
+            <MessageSquare size={16} />
+            <span className="[writing-mode:vertical-rl] text-[10px] uppercase tracking-widest">Investigador</span>
+          </button>
+        )}
       </div>
     </ChatProvider>
   )

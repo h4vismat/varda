@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useChat, type ChatMessage } from '../chat/ChatContext'
+import { PanelRightClose } from 'lucide-react'
 import Mascot from './Mascot'
 import type { ChatEvent } from '../api'
 import { shortId } from '../lib/format'
@@ -97,7 +98,7 @@ function Message({ msg }: { msg: ChatMessage }) {
   )
 }
 
-export default function ChatSidebar() {
+export default function ChatSidebar({ onClose }: { onClose?: () => void }) {
   const { messages, send, running, scope, overridden, setScope } = useChat()
   const [input, setInput] = useState('')
   const endRef = useRef<HTMLDivElement>(null)
@@ -129,7 +130,14 @@ export default function ChatSidebar() {
   return (
     <aside className="w-[380px] shrink-0 border-l border-edge bg-surface flex flex-col">
       <div className="px-4 py-3 border-b border-edge">
-        <div className="text-sm font-semibold tracking-wide text-ink">Investigador</div>
+        <div className="flex items-center justify-between">
+          <div className="text-sm font-semibold tracking-wide text-ink">Investigador</div>
+          {onClose && (
+            <button onClick={onClose} title="Ocultar painel" className="text-muted hover:text-ink transition-colors">
+              <PanelRightClose size={16} />
+            </button>
+          )}
+        </div>
         <div className="text-[11px] text-muted">
           {scope === 'global' ? (
             'Pergunte sobre o dataset ou qualquer alerta'
