@@ -18,7 +18,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -547,3 +547,19 @@ def simulate_mention(req: SimulateRequest):
         requester={"user": req.user or "console-sim",
                    "channel": "#simulado", "deliver_to": {}})
     return result
+
+
+# --- static frontend ---
+# Registered last so /api/* routes always win. Lets the container serve the
+# console and the API on a single port (vite dev server is only for local dev).
+DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+if DIST.exists():
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def spa(full_path: str):
+        candidate = (DIST / full_path).resolve()
+        if full_path.startswith("api/") or not candidate.is_relative_to(DIST):
+            raise HTTPException(404)
+        if candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(DIST / "index.html")

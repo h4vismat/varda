@@ -80,6 +80,25 @@ box in Settings (or `POST /api/simulate/mention`) to run the exact same pipeline
 locally without any credentials; deliveries then land in the simulated log shown
 in Settings → Entregas recentes.
 
+## Deploy (Fly.io)
+
+The repo ships a single-container deploy: the vite-built console is served by
+FastAPI on the same port, `varda.db` is baked into the image, and
+`varda_app.db` (investigations, schedules, integration secrets) persists on a
+mounted volume.
+
+```sh
+flyctl apps create varda-aml
+flyctl volumes create varda_data --region gru --size 1 -a varda-aml
+flyctl secrets set OPENAI_API_KEY=... -a varda-aml
+flyctl deploy -a varda-aml
+```
+
+Then open the app, go to Settings, and paste the integration tokens — the
+Socket Mode listener and the scheduler start inside the container
+(`min_machines_running = 1` keeps it always-on). Dataset updates need
+`flyctl deploy` again (or re-ingest + `fly ssh sftp` the new `varda.db`).
+
 ## Run the demo
 
 From the repository root:
