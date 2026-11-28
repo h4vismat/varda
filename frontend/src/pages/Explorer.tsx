@@ -52,6 +52,7 @@ export default function Explorer() {
   const { graphData, maxTotal, maxVol } = useMemo(() => {
     const nodes = (ego?.nodes ?? []).map((n) => ({
       id: n.account_id,
+      party: n.party_id,
       center: n.account_id === ego?.center,
       inAlert: n.in_alert,
       sameParty: !!centerParty && n.party_id === centerParty && n.account_id !== ego?.center,
@@ -63,6 +64,7 @@ export default function Explorer() {
       source: e.src,
       target: e.dst,
       total: e.total_minor,
+      amt: `${brl(e.total_minor)}${e.n_movements > 1 ? ` ×${e.n_movements}` : ''}`,
       label: `${e.n_movements} movements — ${brl(e.total_minor)}\n${fmtDateTime(e.first_at)} → ${fmtDateTime(e.last_at)}`,
     }))
     return {
@@ -165,12 +167,48 @@ export default function Explorer() {
               height={graphSize.h}
               graphData={graphData}
               backgroundColor="#0e141c"
-              nodeColor={nodeColor}
               nodeVal={(n: any) => 2 + 10 * Math.sqrt(n.vol / maxVol)}
               nodeLabel={(n: any) => n.label}
+              nodeCanvasObject={(node: any, ctx, scale) => {
+                const r = 3 + 5 * Math.sqrt(node.vol / maxVol)
+                ctx.beginPath()
+                if (node.merchant) {
+                  ctx.moveTo(node.x, node.y - r)
+                  ctx.lineTo(node.x + r, node.y)
+                  ctx.lineTo(node.x, node.y + r)
+                  ctx.lineTo(node.x - r, node.y)
+                  ctx.closePath()
+                } else {
+                  ctx.arc(node.x, node.y, r, 0, 2 * Math.PI)
+                }
+                ctx.fillStyle = nodeColor(node)
+                ctx.fill()
+                if (node.center) {
+                  ctx.strokeStyle = '#ffd166'
+                  ctx.lineWidth = 1.5
+                  ctx.stroke()
+                }
+                const fs = Math.max(3, 8 / scale)
+                ctx.font = `${fs}px Sans-Serif`
+                ctx.textAlign = 'center'
+                ctx.fillStyle = '#cbd5e1'
+                ctx.fillText(shortId(node.id, 10), node.x, node.y + r + fs + 1)
+                ctx.fillStyle = '#8ea3b8'
+                ctx.fillText(shortId(node.party, 10), node.x, node.y + r + 2 * fs + 2)
+              }}
               onNodeClick={(n: any) => setCenter(n.id)}
               linkLabel={(l: any) => l.label}
               linkWidth={(l: any) => 1 + 5 * (l.total / maxTotal)}
+              linkCanvasObject={(link: any, ctx, scale) => {
+                const s = link.source, t = link.target
+                if (typeof s !== 'object' || typeof t !== 'object') return
+                const fs = Math.max(3, 7 / scale)
+                ctx.font = `${fs}px Sans-Serif`
+                ctx.fillStyle = '#8ea3b8'
+                ctx.textAlign = 'center'
+                ctx.fillText(link.amt, (s.x + t.x) / 2, (s.y + t.y) / 2)
+              }}
+              linkCanvasObjectMode={() => 'after'}
               linkDirectionalArrowLength={5}
               linkDirectionalArrowRelPos={1}
               linkColor={() => '#2a3a4f'}

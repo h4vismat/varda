@@ -50,8 +50,11 @@ tab_graph, tab_table, tab_accounts, tab_timeline, tab_assess = st.tabs(
 )
 
 with tab_graph:
-    alert_graph(movs)
-    st.caption("Red node = highest-degree account in the evidence set (suspected hub).")
+    alert_graph(movs, party_map={a["account_id"]: a["party_id"] for a in accts})
+    st.caption(
+        "Red node = highest-degree account in the evidence set (suspected hub). "
+        "Nodes show account + party IDs; arrows show transfer amounts."
+    )
 
 with tab_table:
     df = pd.DataFrame(movs)
