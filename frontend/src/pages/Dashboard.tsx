@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { Network } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { ChevronRight } from 'lucide-react'
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { getAlerts, getStats, type Stats } from '../api'
+import { getAlerts, getStats, type Alert, type Stats } from '../api'
 import Money from '../components/Money'
 import { ErrorState, Skeleton } from '../components/States'
-import { fmtDate, patternTitle } from '../lib/format'
+import { fmtDate, fmtDateTime, patternTitle, severityLabel, severityPill, shortId } from '../lib/format'
 
 const SEV = [
   { key: 'high', label: 'Alta', cls: 'text-red', bar: 'bg-red' },
@@ -24,26 +24,22 @@ function StatCard({ label, value, sub, accent = false }: { label: string; value:
 }
 
 export default function Dashboard() {
-  const nav = useNavigate()
   const [stats, setStats] = useState<Stats | null>(null)
-  const [opening, setOpening] = useState<string | null>(null)
-
-  const openPattern = async (pattern: string) => {
-    if (opening) return
-    setOpening(pattern)
-    try {
-      const alerts = await getAlerts({ pattern })
-      if (alerts.length) nav(`/alerts/${alerts[0].alert_id}?tab=rede`)
-      else nav(`/alerts?pattern=${pattern}`)
-    } finally {
-      setOpening(null)
-    }
-  }
+  const [recent, setRecent] = useState<Alert[]>([])
   const [error, setError] = useState('')
 
   const load = () => {
     setError('')
     getStats().then(setStats).catch((e) => setError(`Não foi possível carregar as estatísticas — a API está no ar em :8000? (${e})`))
+    getAlerts({})
+      .then((a) =>
+        setRecent(
+          [...a]
+            .sort((x, y) => (y.window_end ?? '').localeCompare(x.window_end ?? ''))
+            .slice(0, 6),
+        ),
+      )
+      .catch(() => {})
   }
   useEffect(load, [])
 
@@ -122,22 +118,16 @@ export default function Dashboard() {
         </h2>
         <div className="grid grid-cols-3 gap-3">
           {stats.patterns.map((p) => (
-            <div
+            <Link
               key={p.pattern}
-              role="button"
-              tabIndex={0}
-              onClick={() => openPattern(p.pattern)}
-              onKeyDown={(e) => e.key === 'Enter' && openPattern(p.pattern)}
-              className={`group bg-white border border-edge rounded-xl p-4 hover:border-blue/50 hover:bg-surface transition-colors cursor-pointer ${opening === p.pattern ? 'opacity-60' : ''}`}
+              to={`/alerts?pattern=${p.pattern}`}
+              className="group bg-white border border-edge rounded-xl p-4 hover:border-blue/50 hover:bg-surface transition-colors"
             >
               <div className="flex items-start justify-between">
                 <div className="font-semibold text-ink group-hover:text-blue transition-colors">
                   {patternTitle(p.pattern)}
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <Network size={14} className="text-muted opacity-0 group-hover:opacity-100 transition-opacity" />
-                  <span className={`rounded-full px-2.5 py-0.5 text-sm font-bold ${(p.n_high ?? 0) > 0 ? 'bg-red text-white' : 'bg-yellow text-ink'}`}>{p.alerts}</span>
-                </div>
+                <span className={`rounded-full px-2.5 py-0.5 text-sm font-bold ${(p.n_high ?? 0) > 0 ? 'bg-red text-white' : 'bg-yellow text-ink'}`}>{p.alerts}</span>
               </div>
               {p.typology && (
                 <div className="text-[10px] font-mono uppercase tracking-wider text-blue mt-1">
@@ -145,22 +135,49 @@ export default function Dashboard() {
                 </div>
               )}
               <p className="text-xs text-muted mt-2 leading-relaxed">{p.description}</p>
-              <div className="flex items-center justify-between text-[11px] text-muted mt-3">
-                <span>
-                  Volume sinalizado <Money minor={p.total_minor} className="text-ink font-medium" />
-                </span>
-                <Link
-                  to={`/alerts?pattern=${p.pattern}`}
-                  onClick={(e) => e.stopPropagation()}
-                  className="hover:text-blue transition-colors"
-                >
-                  ver fila →
-                </Link>
+              <div className="text-[11px] text-muted mt-3">
+                Volume sinalizado <Money minor={p.total_minor} className="text-ink font-medium" />
               </div>
-            </div>
+            </Link>
           ))}
         </div>
       </section>
+
+      {recent.length > 0 && (
+        <section>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-muted">
+              Últimos casos
+            </h2>
+            <Link to="/alerts" className="text-xs text-muted hover:text-blue transition-colors">
+              ver fila completa →
+            </Link>
+          </div>
+          <div className="bg-white border border-edge rounded-xl divide-y divide-edge/60 overflow-hidden">
+            {recent.map((a) => (
+              <Link
+                key={a.alert_id}
+                to={`/alerts/${a.alert_id}`}
+                className="group flex items-center gap-3 px-4 py-2.5 hover:bg-surface transition-colors"
+              >
+                <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${severityPill(a.severity)}`}>
+                  {severityLabel(a.severity)}
+                </span>
+                <span className="w-28 shrink-0 text-sm font-medium text-ink">
+                  {patternTitle(a.pattern)}
+                </span>
+                <span className="flex-1 truncate text-xs text-muted">
+                  {a.summary ?? shortId(a.alert_id, 18)}
+                </span>
+                <span className="shrink-0 font-mono text-[11px] text-muted">
+                  {a.window_end ? fmtDateTime(a.window_end).slice(5, 16) : ''}
+                </span>
+                <ChevronRight size={14} className="shrink-0 text-muted group-hover:text-blue transition-colors" />
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
 
           </div>
   )
