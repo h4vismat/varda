@@ -70,6 +70,21 @@ def slugify(name: str) -> str:
     return s[:40] or "dataset"
 
 
+def _scoped_slug(name: str, user_id: str | None) -> str:
+    """Registry name for a new dataset — suffixed with a user fragment so
+    different users can import same-named sources without collisions."""
+    slug = slugify(name)
+    if user_id:
+        slug = f"{slug}-{user_id[4:10]}"
+    return slug
+
+
+def _owned(row, user_id: str | None) -> bool:
+    """Shared rows (user_id NULL) are visible/usable by everyone; a row owned
+    by someone else is not."""
+    return user_id is None or row["user_id"] in (None, user_id)
+
+
 def _read_csv(raw: bytes, table: str, errors: list[str]) -> list[dict]:
     try:
         text = raw.decode("utf-8-sig")
@@ -221,18 +236,22 @@ def _build_db(db_path: Path, dir_path: Path) -> None:
         conn.close()
 
 
-def _register(conn, name: str, path: Path, source: dict, counts: dict) -> None:
+def _register(conn, name: str, path: Path, source: dict, counts: dict,
+              user_id: str | None = None) -> None:
     conn.execute(
         "INSERT INTO datasets (name, path, source, n_parties, n_accounts, "
-        "n_movements, n_alerts, active) VALUES (?,?,?,?,?,?,?,0)",
+        "n_movements, n_alerts, active, user_id) VALUES (?,?,?,?,?,?,?,0,?)",
         (name, str(path), json.dumps(source), counts["n_parties"],
-         counts["n_accounts"], counts["n_movements"], counts["n_alerts"]))
+         counts["n_accounts"], counts["n_movements"], counts["n_alerts"],
+         user_id))
 
 
 def _materialize(conn, slug: str, movements: list[dict], accounts: list[dict],
-                 parties: list[dict], source: dict) -> dict:
+                 parties: list[dict], source: dict,
+                 user_id: str | None = None) -> dict:
     """Write normalized CSVs, build the queryable DB, run detectors, register
-    and activate the dataset."""
+    and activate the dataset — per-user (users.dataset) when user_id is set,
+    globally otherwise."""
     dir_path = DATASETS_DIR / slug
     db_path = dir_path / "varda.db"
     if conn.execute("SELECT 1 FROM datasets WHERE name=?", (slug,)).fetchone():
@@ -251,8 +270,8 @@ def _materialize(conn, slug: str, movements: list[dict], accounts: list[dict],
 
     counts = {"n_parties": len(parties), "n_accounts": len(accounts),
               "n_movements": len(movements), "n_alerts": n_alerts}
-    _register(conn, slug, db_path, source, counts)
-    n_disabled = _activate(conn, slug)
+    _register(conn, slug, db_path, source, counts, user_id=user_id)
+    n_disabled = _activate(conn, slug, user_id=user_id)
     conn.commit()
     return {"name": slug, "active": True, "schedules_disabled": n_disabled,
             **counts}
@@ -272,10 +291,12 @@ def _derive_and_source(kind: str, name: str, raw_movements: list[dict],
     return accounts, parties, source
 
 
-def import_dataset(name: str, movements_csv: bytes | None) -> dict:
+def import_dataset(name: str, movements_csv: bytes | None,
+                   user_id: str | None = None) -> dict:
     """Validate a movements CSV, build a queryable DB + alerts, register it
-    and activate it (disabling schedules bound to the previous dataset)."""
-    slug = slugify(name)
+    and activate it (disabling schedules bound to the previous dataset).
+    With user_id the dataset is owned by — and activated for — that user."""
+    slug = _scoped_slug(name, user_id)
     errors: list[str] = []
     if not movements_csv:
         raise ValueError(["movements.csv é obrigatório"])
@@ -288,12 +309,21 @@ def import_dataset(name: str, movements_csv: bytes | None) -> dict:
         "csv", name, raw, movements, {})
     conn = appdb.ensure_app_db()
     try:
-        return _materialize(conn, slug, movements, accounts, parties, source)
+        return _materialize(conn, slug, movements, accounts, parties, source,
+                            user_id=user_id)
     finally:
         conn.close()
 
 
-def _activate(conn, name: str) -> int:
+def _activate(conn, name: str, user_id: str | None = None) -> int:
+    """Point the caller's workspace at `name` and disable schedules bound to
+    the previous one. Per-user (users.dataset) or global (datasets.active)."""
+    if user_id:
+        conn.execute("UPDATE users SET dataset=? WHERE user_id=?", (name, user_id))
+        cur = conn.execute(
+            "UPDATE schedules SET enabled=0 WHERE enabled=1 AND user_id=?",
+            (user_id,))
+        return cur.rowcount
     conn.execute("UPDATE datasets SET active=0")
     conn.execute("UPDATE datasets SET active=1 WHERE name=?", (name,))
     cur = conn.execute("UPDATE schedules SET enabled=0 WHERE enabled=1")
@@ -371,11 +401,13 @@ def mask_dsn(dsn: str) -> str:
         return "••••"
 
 
-def _ingest_sql(name: str, dsn: str, query: str, registry_row=None) -> dict:
+def _ingest_sql(name: str, dsn: str, query: str, registry_row=None,
+                user_id: str | None = None) -> dict:
     """Shared by import_sql_dataset and refresh_dataset: run the movements
     query, validate, rebuild. registry_row=None creates a new dataset;
-    otherwise refreshes in place."""
-    slug = slugify(name)
+    otherwise refreshes in place (name is already the registered slug)."""
+    slug = registry_row["name"] if registry_row is not None \
+        else _scoped_slug(name, user_id)
     errors: list[str] = []
     raw: list[dict] = []
     try:
@@ -403,7 +435,8 @@ def _ingest_sql(name: str, dsn: str, query: str, registry_row=None) -> dict:
     conn = appdb.ensure_app_db()
     try:
         if registry_row is None:
-            return _materialize(conn, slug, movements, accounts, parties, source)
+            return _materialize(conn, slug, movements, accounts, parties, source,
+                                user_id=user_id)
 
         # refresh in place: rebuild the DB, update counts + stored queries
         dir_path = DATASETS_DIR / slug
@@ -430,30 +463,30 @@ def _ingest_sql(name: str, dsn: str, query: str, registry_row=None) -> dict:
         conn.close()
 
 
-def import_sql_dataset(name: str, dsn: str, query: str) -> dict:
+def import_sql_dataset(name: str, dsn: str, query: str,
+                       user_id: str | None = None) -> dict:
     """Create a dataset from a single movements query fulfilling the
     contract (enrichment columns optional)."""
     if not (query or "").strip():
         raise ValueError(["a query movements é obrigatória"])
-    return _ingest_sql(name, dsn, query.strip())
+    return _ingest_sql(name, dsn, query.strip(), user_id=user_id)
 
 
-def refresh_dataset(name: str) -> dict:
+def refresh_dataset(name: str, user_id: str | None = None) -> dict:
     """Re-run the stored SQL query and rebuild the dataset in place."""
-    slug = slugify(name)
     conn = appdb.ensure_app_db()
     try:
-        row = conn.execute("SELECT * FROM datasets WHERE name=?", (slug,)).fetchone()
-        if not row:
-            raise KeyError(slug)
+        row = conn.execute("SELECT * FROM datasets WHERE name=?", (name,)).fetchone()
+        if not row or not _owned(row, user_id):
+            raise KeyError(name)
         source = json.loads(row["source"] or "{}")
     finally:
         conn.close()
     if source.get("kind") != "sql":
-        raise ValueError([f"dataset '{slug}' não veio de fonte SQL — "
+        raise ValueError([f"dataset '{name}' não veio de fonte SQL — "
                           "importe novamente para atualizar"])
     query = source.get("query") or (source.get("queries") or {}).get("movements")
-    return _ingest_sql(slug, source["dsn"], query, registry_row=row)
+    return _ingest_sql(name, source["dsn"], query, registry_row=row)
 
 
 def test_connection(dsn: str) -> dict:
@@ -467,31 +500,46 @@ def test_connection(dsn: str) -> dict:
         conn.close()
 
 
-def activate_dataset(name: str) -> dict:
+def activate_dataset(name: str, user_id: str | None = None) -> dict:
     conn = appdb.ensure_app_db()
     try:
         row = conn.execute("SELECT * FROM datasets WHERE name=?", (name,)).fetchone()
-        if not row:
+        if not row or not _owned(row, user_id):
             raise KeyError(name)
         if not Path(row["path"]).exists():
             raise ValueError([f"arquivos do dataset '{name}' não existem mais "
                               f"em {row['path']}"])
-        n_disabled = 0 if row["active"] else _activate(conn, name)
+        if user_id:
+            cur = conn.execute(
+                "SELECT dataset FROM users WHERE user_id=?", (user_id,)).fetchone()
+            already = cur and cur["dataset"] == name
+            n_disabled = 0 if already else _activate(conn, name, user_id=user_id)
+        else:
+            n_disabled = 0 if row["active"] else _activate(conn, name)
         conn.commit()
         return {"name": name, "active": True, "schedules_disabled": n_disabled}
     finally:
         conn.close()
 
 
-def delete_dataset(name: str) -> dict:
+def delete_dataset(name: str, user_id: str | None = None) -> dict:
     conn = appdb.ensure_app_db()
     try:
         row = conn.execute("SELECT * FROM datasets WHERE name=?", (name,)).fetchone()
         if not row:
             raise KeyError(name)
-        if row["active"]:
+        if user_id:
+            # users can only remove their own datasets, and not the chosen one
+            if row["user_id"] != user_id:
+                raise KeyError(name)
+            cur = conn.execute(
+                "SELECT dataset FROM users WHERE user_id=?", (user_id,)).fetchone()
+            if cur and cur["dataset"] == name:
+                raise ValueError(["ative outro dataset antes de remover este"])
+        elif row["active"]:
             raise ValueError(["ative outro dataset antes de remover este"])
         conn.execute("DELETE FROM datasets WHERE name=?", (name,))
+        conn.execute("UPDATE users SET dataset=NULL WHERE dataset=?", (name,))
         conn.commit()
     finally:
         conn.close()
@@ -503,16 +551,27 @@ def delete_dataset(name: str) -> dict:
     return {"deleted": name}
 
 
-def list_datasets() -> list[dict]:
+def list_datasets(user_id: str | None = None) -> list[dict]:
     conn = appdb.ensure_app_db()
     try:
-        rows = conn.execute("SELECT * FROM datasets ORDER BY created_at").fetchall()
+        chosen = None
+        if user_id:
+            rows = conn.execute(
+                "SELECT * FROM datasets WHERE user_id IS NULL OR user_id=? "
+                "ORDER BY created_at", (user_id,)).fetchall()
+            r = conn.execute(
+                "SELECT dataset FROM users WHERE user_id=?", (user_id,)).fetchone()
+            chosen = r["dataset"] if r else None
+        else:
+            rows = conn.execute(
+                "SELECT * FROM datasets ORDER BY created_at").fetchall()
         out = []
         for r in rows:
             source = json.loads(r["source"] or "{}")
             kind = source.get("kind", "builtin" if source.get("builtin") else "csv")
             dsn = source.get("dsn", "")
-            out.append({**dict(r), "kind": kind,
+            active = (r["name"] == chosen) if user_id else bool(r["active"])
+            out.append({**dict(r), "kind": kind, "active": int(active),
                         "refreshable": kind == "sql",
                         "dsn_masked": mask_dsn(dsn) if dsn else None,
                         "exists": Path(r["path"]).exists()})

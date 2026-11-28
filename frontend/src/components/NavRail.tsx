@@ -1,10 +1,13 @@
-import { Database, Gauge, LayoutDashboard, ListFilter, Network, Radar, Settings } from 'lucide-react'
+import { Database, Gauge, LayoutDashboard, ListFilter, LogOut, Network, Radar, Settings } from 'lucide-react'
 import { NavLink } from 'react-router-dom'
+import { useAuth } from '../auth/AuthContext'
 
 const link =
   'relative flex flex-col items-center gap-1 py-3 rounded-lg text-[10px] tracking-wide transition-[color,background-color,transform] active:scale-95'
 
 export default function NavRail() {
+  const { me, logout } = useAuth()
+  const user = me?.user
   return (
     <nav className="w-[72px] shrink-0 border-r border-edge bg-white flex flex-col">
       <div className="px-2 py-4 border-b border-edge text-center">
@@ -77,10 +80,39 @@ export default function NavRail() {
           Config.
         </NavLink>
       </div>
-      <div className="mt-auto px-2 py-3 text-center text-[9px] text-muted leading-tight">
-        AML
-        <br />
-        monitor
+      <div className="mt-auto px-2 py-3">
+        {user ? (
+          <div className="flex flex-col items-center gap-2">
+            {user.avatar_url ? (
+              <img
+                src={user.avatar_url}
+                alt={user.name ?? ''}
+                title={user.name ?? user.email ?? ''}
+                className="w-7 h-7 rounded-full border border-edge"
+              />
+            ) : (
+              <div
+                title={user.name ?? user.email ?? ''}
+                className="w-7 h-7 rounded-full bg-blue-tint border border-blue/30 text-blue text-[10px] font-semibold flex items-center justify-center"
+              >
+                {(user.name ?? user.email ?? '?').slice(0, 1).toUpperCase()}
+              </div>
+            )}
+            <button
+              onClick={logout}
+              title="Sair"
+              className="text-muted hover:text-red transition-colors"
+            >
+              <LogOut size={14} />
+            </button>
+          </div>
+        ) : (
+          <div className="text-center text-[9px] text-muted leading-tight">
+            AML
+            <br />
+            monitor
+          </div>
+        )}
       </div>
     </nav>
   )

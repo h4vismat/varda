@@ -19,12 +19,13 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import appdb
+import auth
 import datasets
 import db
 from integrations import mentions, notify, oauth, scheduler, socket_mode
@@ -61,6 +62,210 @@ app.add_middleware(
 )
 
 
+# --- auth gate ---
+# Public API surface: sign-in itself, Slack webhooks/OAuth (they come from
+# Slack's servers, not the browser). Everything else needs a session when a
+# sign-in provider is configured; without providers the app stays open.
+AUTH_OPEN_PREFIXES = ("/api/auth/", "/api/hooks/", "/api/oauth/", "/api/slack/")
+# signed-in but not yet onboarded: only data-source management is reachable
+ONBOARDING_PREFIXES = ("/api/auth/", "/api/onboarding", "/api/datasets")
+
+
+@app.middleware("http")
+async def auth_gate(request: Request, call_next):
+    path = request.url.path
+    if not path.startswith("/api/") or path.startswith(AUTH_OPEN_PREFIXES):
+        return await call_next(request)
+    conn = appdb.ensure_app_db()
+    try:
+        settings = appdb.all_settings(conn)
+        if not auth.auth_enabled(settings):
+            return await call_next(request)  # open local mode
+        user = appdb.get_session_user(conn, auth.session_token(request))
+    finally:
+        conn.close()
+    if user is None:
+        return JSONResponse({"error": "auth_required"}, status_code=401)
+    request.state.user = user
+    if not user["onboarded"] and not path.startswith(ONBOARDING_PREFIXES):
+        return JSONResponse({"error": "onboarding_required"}, status_code=428)
+    return await call_next(request)
+
+
+def _uid(request: Request) -> str | None:
+    user = getattr(request.state, "user", None)
+    return user["user_id"] if user else None
+
+
+def _data_conn(request: Request):
+    """Analytics DB for the requesting user's chosen data source (or the
+    global active dataset when auth is off)."""
+    return db.ensure_db(user_id=_uid(request))
+
+
+def _spa_url(path: str) -> str:
+    # The SPA serves its own routes; in dev (no dist build) the vite server
+    # owns the frontend, so bounce there instead of a 404 on the API port.
+    base = "" if DIST.exists() else "http://localhost:5173"
+    return f"{base}{path}"
+
+
+def _spa_redirect(path: str, **params) -> RedirectResponse:
+    q = f"?{urllib.parse.urlencode(params)}" if params else ""
+    return RedirectResponse(f"{_spa_url(path)}{q}")
+
+
+# --- sign-in (Google/GitHub OAuth + dev bypass) ---
+
+@app.get("/api/auth/me")
+def auth_me(request: Request):
+    conn = appdb.ensure_app_db()
+    try:
+        settings = appdb.all_settings(conn)
+        base = auth.resolve_base_url(request, settings)
+        user = appdb.get_session_user(conn, auth.session_token(request))
+        return {
+            "auth_enabled": auth.auth_enabled(settings),
+            "providers": auth.configured_providers(settings),
+            "dev_login": auth.dev_login_enabled(settings, base),
+            "authenticated": user is not None,
+            "onboarded": bool(user and user["onboarded"]),
+            "dataset": (user or {}).get("dataset"),
+            "user": user and {
+                "name": user["name"], "email": user["email"],
+                "avatar_url": user["avatar_url"], "provider": user["provider"],
+            },
+        }
+    finally:
+        conn.close()
+
+
+@app.get("/api/auth/{provider}/start")
+def auth_start(provider: str, request: Request):
+    if provider not in auth.PROVIDERS:
+        raise HTTPException(404, "unknown provider")
+    conn = appdb.ensure_app_db()
+    try:
+        settings = appdb.all_settings(conn)
+        base = auth.resolve_base_url(request, settings)
+        client_id = settings.get(auth.PROVIDERS[provider]["client_id"], "")
+        if not client_id:
+            return _spa_redirect("/login", error=f"{provider}_not_configured")
+        state = appdb.create_oauth_state(conn, provider)
+        conn.commit()
+        return RedirectResponse(auth.authorize_url(provider, client_id, base, state))
+    finally:
+        conn.close()
+
+
+@app.get("/api/auth/{provider}/callback")
+def auth_callback(provider: str, request: Request, code: str | None = None,
+                  state: str = "", error: str | None = None):
+    if provider not in auth.PROVIDERS:
+        raise HTTPException(404, "unknown provider")
+    conn = appdb.ensure_app_db()
+    try:
+        settings = appdb.all_settings(conn)
+        base = auth.resolve_base_url(request, settings)
+        if error:
+            return _spa_redirect("/login", error=f"{provider}: {error}")
+        if not code or not state:
+            return _spa_redirect("/login", error="missing_code")
+        if not appdb.pop_oauth_state(conn, provider, state):
+            conn.commit()
+            return _spa_redirect("/login", error="invalid_state")
+        try:
+            profile = auth.exchange_code(provider, settings, code, base)
+        except Exception as e:  # noqa: BLE001 — surface provider errors on /login
+            return _spa_redirect("/login", error=f"{provider}: {e}")
+        user_id = appdb.upsert_user(
+            conn, provider, profile["sub"], profile.get("email"),
+            profile.get("name"), profile.get("avatar_url"))
+        token = appdb.create_session(conn, user_id)
+        conn.commit()
+    finally:
+        conn.close()
+    resp = RedirectResponse(_spa_url("/"))
+    auth.set_session_cookie(resp, token, base)
+    return resp
+
+
+@app.post("/api/auth/dev")
+def auth_dev(request: Request):
+    """Local dev bypass: a session for a synthetic 'Dev Local' user."""
+    conn = appdb.ensure_app_db()
+    try:
+        settings = appdb.all_settings(conn)
+        base = auth.resolve_base_url(request, settings)
+        if not auth.dev_login_enabled(settings, base):
+            raise HTTPException(403, "dev login disabled")
+        user_id = appdb.upsert_user(conn, "dev", "dev", None, "Dev Local", None)
+        token = appdb.create_session(conn, user_id)
+        conn.commit()
+    finally:
+        conn.close()
+    resp = JSONResponse({"ok": True})
+    auth.set_session_cookie(resp, token, base)
+    return resp
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request):
+    conn = appdb.ensure_app_db()
+    try:
+        appdb.delete_session(conn, auth.session_token(request))
+        conn.commit()
+    finally:
+        conn.close()
+    resp = JSONResponse({"ok": True})
+    auth.clear_session_cookie(resp)
+    return resp
+
+
+class OnboardingRequest(BaseModel):
+    mode: str                    # sandbox | sql
+    name: str | None = None
+    dsn: str | None = None
+    query: str | None = None
+
+
+@app.post("/api/onboarding")
+def onboarding(req: OnboardingRequest, request: Request):
+    """Pick the workspace's data source: the bundled synthetic sandbox, or a
+    SQL source imported on the spot. Sets users.dataset + onboarded=1."""
+    uid = _uid(request)
+    if uid is None:
+        raise HTTPException(
+            400, "onboarding requires sign-in — auth is disabled on this instance")
+    if req.mode == "sql":
+        if not (req.name and req.name.strip() and req.dsn and req.dsn.strip()
+                and req.query and req.query.strip()):
+            raise HTTPException(400, "name, dsn and query are required")
+        try:
+            result = datasets.import_sql_dataset(
+                req.name.strip(), req.dsn.strip(), req.query.strip(), user_id=uid)
+        except ValueError as e:
+            raise HTTPException(422, {"errors": e.args[0] if e.args else str(e)})
+        conn = appdb.ensure_app_db()
+        try:
+            appdb.update_user(conn, uid, onboarded=1)
+            conn.commit()
+        finally:
+            conn.close()
+        return {"ok": True, **result}
+    if req.mode == "sandbox":
+        db.ensure_db()               # build the bundled synthetic DB on first use
+        datasets.register_builtin()  # make sure it's in the registry
+        conn = appdb.ensure_app_db()
+        try:
+            appdb.update_user(conn, uid, dataset="synthetic", onboarded=1)
+            conn.commit()
+        finally:
+            conn.close()
+        return {"ok": True, "dataset": "synthetic"}
+    raise HTTPException(400, "mode must be sandbox|sql")
+
+
 class ChatRequest(BaseModel):
     messages: list[dict]
     alert_id: str | None = None
@@ -68,8 +273,8 @@ class ChatRequest(BaseModel):
 
 
 @app.get("/api/stats")
-def stats():
-    conn = db.ensure_db()
+def stats(request: Request):
+    conn = _data_conn(request)
     s = db.dataset_stats(conn)
     by_pattern = {r["pattern"]: r for r in db.alerts_by_pattern(conn)}
     patterns = [
@@ -89,20 +294,21 @@ def stats():
 
 @app.get("/api/alerts")
 def alerts(
+    request: Request,
     pattern: str | None = None,
     severity: str | None = None,
     account: str | None = None,
     verdict: str | None = None,
 ):
-    conn = db.ensure_db()
+    conn = _data_conn(request)
     return db.alert_queue(
         conn, pattern=pattern, severity=severity, account_id=account, verdict=verdict
     )
 
 
 @app.get("/api/accounts/{account_id}")
-def account_detail(account_id: str):
-    conn = db.ensure_db()
+def account_detail(account_id: str, request: Request):
+    conn = _data_conn(request)
     acct = db.account_summary(conn, account_id)
     if not acct:
         raise HTTPException(404, "account not found")
@@ -118,10 +324,10 @@ class AssessmentRequest(BaseModel):
 
 
 @app.post("/api/alerts/{alert_id}/assessments", status_code=201)
-def add_assessment(alert_id: str, req: AssessmentRequest):
+def add_assessment(alert_id: str, req: AssessmentRequest, request: Request):
     if req.verdict not in ("escalate", "dismiss", "inconclusive"):
         raise HTTPException(400, "verdict must be escalate|dismiss|inconclusive")
-    conn = db.ensure_db()
+    conn = _data_conn(request)
     if not db.get_alert(conn, alert_id):
         raise HTTPException(404, "alert not found")
     assessment_id = f"s_{uuid.uuid4().hex[:16]}"
@@ -139,8 +345,8 @@ def add_assessment(alert_id: str, req: AssessmentRequest):
 
 
 @app.get("/api/alerts/{alert_id}")
-def alert_detail(alert_id: str):
-    conn = db.ensure_db()
+def alert_detail(alert_id: str, request: Request):
+    conn = _data_conn(request)
     alert = db.get_alert(conn, alert_id)
     if not alert:
         raise HTTPException(404, "alert not found")
@@ -159,8 +365,8 @@ class NoteRequest(BaseModel):
 
 
 @app.post("/api/alerts/{alert_id}/notes", status_code=201)
-def add_note(alert_id: str, req: NoteRequest):
-    conn = db.ensure_db()
+def add_note(alert_id: str, req: NoteRequest, request: Request):
+    conn = _data_conn(request)
     if not db.get_alert(conn, alert_id):
         raise HTTPException(404, "alert not found")
     note_id = f"n_{uuid.uuid4().hex[:16]}"
@@ -171,7 +377,6 @@ def add_note(alert_id: str, req: NoteRequest):
 
 @app.get("/api/eval")
 def eval_report():
-    conn = db.ensure_db()
     report = db.DB_PATH.parent / "eval_report.json"
     if not report.exists():
         raise HTTPException(404, "no eval report — run python -m app.evaluate")
@@ -179,17 +384,18 @@ def eval_report():
 
 
 @app.post("/api/chat")
-def chat(req: ChatRequest):
+def chat(req: ChatRequest, request: Request):
     api_key = os.environ.get("OPENAI_API_KEY")
     if not api_key:
         raise HTTPException(503, "OPENAI_API_KEY not configured")
+    uid = _uid(request)
 
     def stream():
         q: queue.Queue = queue.Queue()
 
         def producer():
             try:
-                conn = db.ensure_db()
+                conn = db.ensure_db(user_id=uid)
                 for ev in run_agent(
                     req.messages, conn, alert_id=req.alert_id, sar=req.sar, api_key=api_key
                 ):
@@ -228,12 +434,12 @@ def chat(req: ChatRequest):
 
 
 @app.get("/api/ego")
-def ego(account: str, depth: int = 2, direction: str = "both",
+def ego(request: Request, account: str, depth: int = 2, direction: str = "both",
         since: str | None = None, until: str | None = None):
     """Aggregated ego-subgraph around an account (see db.ego_network)."""
     if not account:
         raise HTTPException(400, "account is required")
-    conn = db.ensure_db()
+    conn = _data_conn(request)
     result = db.ego_network(conn, account, depth=depth, direction=direction,
                             since=since, until=until)
     if not result["nodes"]:
@@ -250,33 +456,41 @@ class InvestigationRequest(BaseModel):
     title: str | None = None
 
 
+def _owns(inv_or_sched: dict | None, uid: str | None) -> bool:
+    """Ownership check for per-user rows; shared rows (user_id NULL — e.g.
+    Slack-triggered work) stay reachable by everyone."""
+    return inv_or_sched is not None and inv_or_sched.get("user_id") in (None, uid)
+
+
 @app.get("/api/investigations")
-def investigations(status: str | None = None):
+def investigations(request: Request, status: str | None = None):
     conn = appdb.ensure_app_db()
     try:
-        return appdb.list_investigations(conn, status=status)
+        return appdb.list_investigations(conn, status=status, user_id=_uid(request))
     finally:
         conn.close()
 
 
 @app.post("/api/investigations", status_code=201)
-def create_investigation(req: InvestigationRequest):
+def create_investigation(req: InvestigationRequest, request: Request):
     if not (req.subject or req.account_ids or req.alert_id):
         raise HTTPException(400, "subject, account_ids or alert_id is required")
+    uid = _uid(request)
+    requester = {"user": (getattr(request.state, "user", None) or {}).get("name") or "console"}
     inv_id = mentions.start_investigation(
         subject=req.subject, account_ids=req.account_ids,
         alert_id=req.alert_id, title=req.title, source="manual",
-        requester={"user": "console"},
+        requester=requester, user_id=uid,
     )
     return {"investigation_id": inv_id}
 
 
 @app.get("/api/investigations/{inv_id}")
-def investigation_detail(inv_id: str):
+def investigation_detail(inv_id: str, request: Request):
     conn = appdb.ensure_app_db()
     try:
         inv = appdb.get_investigation(conn, inv_id)
-        if not inv:
+        if not _owns(inv, _uid(request)):
             raise HTTPException(404, "investigation not found")
         return {
             "investigation": inv,
@@ -291,10 +505,10 @@ def investigation_detail(inv_id: str):
 
 
 @app.post("/api/investigations/{inv_id}/run")
-def rerun_investigation(inv_id: str):
+def rerun_investigation(inv_id: str, request: Request):
     conn = appdb.ensure_app_db()
     inv = appdb.get_investigation(conn, inv_id)
-    if not inv:
+    if not _owns(inv, _uid(request)):
         conn.close()
         raise HTTPException(404, "investigation not found")
     if inv["status"] == "running":
@@ -314,19 +528,19 @@ def rerun_investigation(inv_id: str):
 # --- schedules (recurring investigations) ---
 
 @app.get("/api/schedules")
-def schedules():
+def schedules(request: Request):
     conn = appdb.ensure_app_db()
     try:
-        return appdb.list_schedules(conn)
+        return appdb.list_schedules(conn, user_id=_uid(request))
     finally:
         conn.close()
 
 
 @app.post("/api/schedules/{sched_id}/cancel")
-def cancel_schedule(sched_id: str):
+def cancel_schedule(sched_id: str, request: Request):
     conn = appdb.ensure_app_db()
     sched = appdb.get_schedule(conn, sched_id)
-    if not sched:
+    if not _owns(sched, _uid(request)):
         conn.close()
         raise HTTPException(404, "schedule not found")
     appdb.update_schedule(conn, sched_id, enabled=0)
@@ -336,10 +550,10 @@ def cancel_schedule(sched_id: str):
 
 
 @app.post("/api/schedules/{sched_id}/run")
-def run_schedule_now(sched_id: str):
+def run_schedule_now(sched_id: str, request: Request):
     conn = appdb.ensure_app_db()
     sched = appdb.get_schedule(conn, sched_id)
-    if not sched:
+    if not _owns(sched, _uid(request)):
         conn.close()
         raise HTTPException(404, "schedule not found")
     if not sched["enabled"]:
@@ -356,17 +570,18 @@ def run_schedule_now(sched_id: str):
 # --- datasets ---
 
 @app.get("/api/datasets")
-def api_datasets():
-    return {"datasets": datasets.list_datasets()}
+def api_datasets(request: Request):
+    return {"datasets": datasets.list_datasets(user_id=_uid(request))}
 
 
 @app.post("/api/datasets/import", status_code=201)
 async def api_import_dataset(
+    request: Request,
     name: str = Form(...),
     movements: UploadFile = File(...),
 ):
     try:
-        return datasets.import_dataset(name, await movements.read())
+        return datasets.import_dataset(name, await movements.read(), user_id=_uid(request))
     except ValueError as e:
         raise HTTPException(422, {"errors": e.args[0] if e.args else str(e)})
     except Exception as e:  # noqa: BLE001 — surface import failures, not a 500
@@ -380,9 +595,10 @@ class SqlImportRequest(BaseModel):
 
 
 @app.post("/api/datasets/import-sql", status_code=201)
-def api_import_sql_dataset(req: SqlImportRequest):
+def api_import_sql_dataset(req: SqlImportRequest, request: Request):
     try:
-        return datasets.import_sql_dataset(req.name, req.dsn, req.query)
+        return datasets.import_sql_dataset(req.name, req.dsn, req.query,
+                                           user_id=_uid(request))
     except ValueError as e:
         raise HTTPException(422, {"errors": e.args[0] if e.args else str(e)})
 
@@ -402,9 +618,9 @@ def api_test_connection(req: TestConnectionRequest):
 
 
 @app.post("/api/datasets/{name}/refresh")
-def api_refresh_dataset(name: str):
+def api_refresh_dataset(name: str, request: Request):
     try:
-        return datasets.refresh_dataset(name)
+        return datasets.refresh_dataset(name, user_id=_uid(request))
     except KeyError:
         raise HTTPException(404, "dataset not found")
     except ValueError as e:
@@ -412,9 +628,9 @@ def api_refresh_dataset(name: str):
 
 
 @app.post("/api/datasets/{name}/activate")
-def api_activate_dataset(name: str):
+def api_activate_dataset(name: str, request: Request):
     try:
-        return datasets.activate_dataset(name)
+        return datasets.activate_dataset(name, user_id=_uid(request))
     except KeyError:
         raise HTTPException(404, "dataset not found")
     except ValueError as e:
@@ -422,9 +638,9 @@ def api_activate_dataset(name: str):
 
 
 @app.delete("/api/datasets/{name}")
-def api_delete_dataset(name: str):
+def api_delete_dataset(name: str, request: Request):
     try:
-        return datasets.delete_dataset(name)
+        return datasets.delete_dataset(name, user_id=_uid(request))
     except KeyError:
         raise HTTPException(404, "dataset not found")
     except ValueError as e:
@@ -433,12 +649,19 @@ def api_delete_dataset(name: str):
 
 # --- reports + delivery ---
 
+def _report_owned(conn, report: dict | None, uid: str | None) -> bool:
+    if not report:
+        return False
+    inv = appdb.get_investigation(conn, report["investigation_id"])
+    return _owns(inv, uid)
+
+
 @app.get("/api/reports/{report_id}")
-def get_report(report_id: str):
+def get_report(report_id: str, request: Request):
     conn = appdb.ensure_app_db()
     try:
         report = appdb.get_report(conn, report_id)
-        if not report:
+        if not _report_owned(conn, report, _uid(request)):
             raise HTTPException(404, "report not found")
         return {
             "report": report,
@@ -454,11 +677,11 @@ class DeliverRequest(BaseModel):
 
 
 @app.post("/api/reports/{report_id}/deliver")
-def deliver(report_id: str, req: DeliverRequest):
+def deliver(report_id: str, req: DeliverRequest, request: Request):
     conn = appdb.ensure_app_db()
     try:
         report = appdb.get_report(conn, report_id)
-        if not report:
+        if not _report_owned(conn, report, _uid(request)):
             raise HTTPException(404, "report not found")
         result = notify.deliver_report(conn, report, req.channel, target=req.target)
         if result.get("status") == "failed":
@@ -542,10 +765,7 @@ def slack_manifest(request: Request):
 
 
 def _settings_redirect(**params) -> RedirectResponse:
-    # The SPA serves /settings itself; in dev (no dist build) send the user
-    # back to the vite server instead of a 404 on the API port.
-    base = "" if DIST.exists() else "http://localhost:5173"
-    return RedirectResponse(f"{base}/settings?{urllib.parse.urlencode(params)}")
+    return _spa_redirect("/settings", **params)
 
 
 @app.get("/api/oauth/slack/start")
@@ -689,14 +909,16 @@ class SimulateRequest(BaseModel):
 
 
 @app.post("/api/simulate/mention", status_code=201)
-def simulate_mention(req: SimulateRequest):
+def simulate_mention(req: SimulateRequest, request: Request):
     """Local simulation of an inbound @Varda mention — runs the exact same
     pipeline as a real Slack mention without any credentials."""
     source = req.channel if req.channel == "slack" else "simulated"
+    user = getattr(request.state, "user", None)
     result = mentions.handle_mention(
         source, f"@Varda {req.text}",
-        requester={"user": req.user or "console-sim",
-                   "channel": "#simulado", "deliver_to": {}})
+        requester={"user": req.user or (user or {}).get("name") or "console-sim",
+                   "channel": "#simulado", "deliver_to": {}},
+        user_id=_uid(request))
     return result
 
 

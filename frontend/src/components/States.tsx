@@ -9,6 +9,14 @@ export function Skeleton({ rows = 4 }: { rows?: number }) {
   )
 }
 
+export function Splash() {
+  return (
+    <div className="flex h-screen items-center justify-center bg-bg">
+      <img src="/logo.png" alt="Varda" className="w-10 h-10 rounded-lg animate-pulse" />
+    </div>
+  )
+}
+
 export function ErrorState({ error, retry }: { error: string; retry: () => void }) {
   return (
     <div className="max-w-6xl mx-auto px-8 py-16 text-center">

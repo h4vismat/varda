@@ -254,6 +254,10 @@ export interface Schedule {
 
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(path)
+  if (res.status === 401) {
+    window.location.assign('/login')
+    throw new Error('auth_required')
+  }
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
   return res.json()
 }
@@ -306,6 +310,10 @@ async function post<T>(path: string, body: unknown, method = 'POST'): Promise<T>
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
+  if (res.status === 401) {
+    window.location.assign('/login')
+    throw new Error('auth_required')
+  }
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
   return res.json()
 }
@@ -472,3 +480,40 @@ export async function* chat(
     }
   }
 }
+
+// --- auth + onboarding ---
+
+export interface AuthProviderInfo {
+  id: 'google' | 'github' | string
+  label: string
+}
+
+export interface MeResponse {
+  auth_enabled: boolean
+  providers: AuthProviderInfo[]
+  dev_login: boolean
+  authenticated: boolean
+  onboarded: boolean
+  dataset: string | null
+  user: {
+    name: string | null
+    email: string | null
+    avatar_url: string | null
+    provider: string
+  } | null
+}
+
+export const getMe = () => get<MeResponse>('/api/auth/me')
+
+export const devLogin = () => post<{ ok: boolean }>('/api/auth/dev', {})
+
+export const logout = () => post<{ ok: boolean }>('/api/auth/logout', {})
+
+export const authStartUrl = (provider: string) => `/api/auth/${provider}/start`
+
+export type OnboardingBody =
+  | { mode: 'sandbox' }
+  | { mode: 'sql'; name: string; dsn: string; query: string }
+
+export const completeOnboarding = (body: OnboardingBody) =>
+  post<{ ok: boolean; dataset: string } & Partial<ImportResult>>('/api/onboarding', body)

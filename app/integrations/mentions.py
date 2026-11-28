@@ -315,11 +315,17 @@ def start_investigation(
     requester: dict | None = None,
     title: str | None = None,
     schedule_id: str | None = None,
+    user_id: str | None = None,
+    dataset: str | None = None,
 ) -> str:
     """Create an investigation and run the agent in the background.
-    Returns the investigation_id. Used by the API, mentions and the scheduler."""
+    Returns the investigation_id. Used by the API, mentions and the scheduler.
+    The data source is pinned at creation: `dataset` (a registry name) or the
+    requesting user's chosen source — background runs query that DB."""
     app_conn = appdb.ensure_app_db()
-    data_conn = db.ensure_db()
+    if dataset is None:
+        dataset = db.dataset_for_user(app_conn, user_id)
+    data_conn = db.ensure_db(dataset=dataset, user_id=user_id)
     try:
         accounts = list(account_ids or [])
         if alert_id and not accounts:
@@ -335,7 +341,7 @@ def start_investigation(
         inv_id = appdb.create_investigation(
             app_conn, title=title, subject=subject, trigger_source=source,
             requester=requester, alert_id=alert_id, account_ids=accounts,
-            schedule_id=schedule_id,
+            schedule_id=schedule_id, user_id=user_id, dataset=dataset,
         )
         app_conn.commit()
     finally:
@@ -369,6 +375,8 @@ def start_scheduled_run(sched: dict) -> str:
         source=sched.get("source") or "simulated",
         requester=requester,
         schedule_id=sched["schedule_id"],
+        user_id=sched.get("user_id"),
+        dataset=sched.get("dataset"),
     )
 
 
@@ -397,10 +405,10 @@ def _keep_known(conn, ids: list[str], getter) -> tuple[list[str], list[str]]:
     return known, dropped
 
 
-def _drop_unknown_entities(parsed: dict) -> list[str]:
+def _drop_unknown_entities(parsed: dict, user_id: str | None = None) -> list[str]:
     """Remove entity ids absent from the dataset — LLM hallucinations or
     typos. Returns the dropped ids so the ack can name them."""
-    data_conn = db.ensure_db()
+    data_conn = db.ensure_db(user_id=user_id)
     try:
         dropped = []
         parsed["accounts"], d = _keep_known(
@@ -415,12 +423,14 @@ def _drop_unknown_entities(parsed: dict) -> list[str]:
         data_conn.close()
 
 
-def _handle_cancel(parsed: dict, requester: dict) -> dict:
+def _handle_cancel(parsed: dict, requester: dict, user_id: str | None = None) -> dict:
     """Disable matching schedules. Filters by entity ids when present,
     otherwise by the requesting user."""
     conn = appdb.ensure_app_db()
     try:
         scheds = [s for s in appdb.list_schedules(conn) if s["enabled"]]
+        if user_id:
+            scheds = [s for s in scheds if s.get("user_id") == user_id]
         wanted = set(parsed["accounts"] + parsed["alerts"])
         if wanted:
             scheds = [s for s in scheds
@@ -443,15 +453,17 @@ def _handle_cancel(parsed: dict, requester: dict) -> dict:
     return {"reply": f"🛑 {len(scheds)} monitoramento(s) cancelado(s): {desc}"}
 
 
-def handle_mention(source: str, text: str, requester: dict | None = None) -> dict:
+def handle_mention(source: str, text: str, requester: dict | None = None,
+                   user_id: str | None = None) -> dict:
     """Entry point for @Varda mentions. Returns an immediate ack reply plus
-    the created investigation id (and schedule id for recurring requests)."""
+    the created investigation id (and schedule id for recurring requests).
+    With user_id, everything is scoped to that user's data source."""
     requester = dict(requester or {})
     parsed = parse_request(text)
-    dropped = _drop_unknown_entities(parsed)
+    dropped = _drop_unknown_entities(parsed, user_id=user_id)
 
     if parsed["cancel"]:
-        return _handle_cancel(parsed, requester)
+        return _handle_cancel(parsed, requester, user_id=user_id)
 
     if dropped and not (parsed["accounts"] or parsed["alerts"]):
         return {"reply": "Não encontrei nenhum destes ids na base: "
@@ -483,6 +495,8 @@ def handle_mention(source: str, text: str, requester: dict | None = None) -> dic
             target=target,
             requester=requester,
             next_run_at=_iso(now + timedelta(seconds=interval)),
+            user_id=user_id,
+            dataset=db.dataset_for_user(conn, user_id),
         )
         sched = appdb.get_schedule(conn, sched_id)
         appdb.update_schedule(conn, sched_id, last_run_at=_iso(now))
@@ -520,6 +534,7 @@ def handle_mention(source: str, text: str, requester: dict | None = None) -> dic
         alert_id=parsed["alerts"][0] if parsed["alerts"] else None,
         source=source,
         requester=requester,
+        user_id=user_id,
     )
     reply = (
         f"🔎 Investigação `{inv_id}` iniciada (escopo: {scope}). "

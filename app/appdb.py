@@ -6,9 +6,12 @@ analytics DB from scratch, and operational state (investigations, integration
 credentials) must survive that.
 """
 
+import hashlib
 import json
+import secrets
 import sqlite3
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -106,6 +109,34 @@ CREATE TABLE IF NOT EXISTS schedules (
     created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(enabled, next_run_at);
+
+CREATE TABLE IF NOT EXISTS users (
+    user_id       TEXT PRIMARY KEY,
+    provider      TEXT NOT NULL,
+    provider_sub  TEXT NOT NULL,
+    email         TEXT,
+    name          TEXT,
+    avatar_url    TEXT,
+    dataset       TEXT,
+    onboarded     INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    last_login_at TEXT,
+    UNIQUE (provider, provider_sub)
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    session_id TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users(user_id),
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+CREATE TABLE IF NOT EXISTS oauth_states (
+    state      TEXT PRIMARY KEY,
+    provider   TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
 """
 
 # CREATE statements reissued when migrating CHECK constraints
@@ -180,12 +211,23 @@ def connect_app(db_path: Path = APP_DB_PATH) -> sqlite3.Connection:
     return conn
 
 
+def _add_columns(conn: sqlite3.Connection, table: str, columns: dict[str, str]) -> None:
+    existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+    for name, decl in columns.items():
+        if name not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+
+
 def ensure_app_db(db_path: Path = APP_DB_PATH) -> sqlite3.Connection:
     conn = connect_app(db_path)
     conn.executescript(SCHEMA)
-    cols = {r["name"] for r in conn.execute("PRAGMA table_info(investigations)")}
-    if "schedule_id" not in cols:
-        conn.execute("ALTER TABLE investigations ADD COLUMN schedule_id TEXT")
+    _add_columns(conn, "investigations", {
+        "schedule_id": "TEXT",
+        "user_id": "TEXT",
+        "dataset": "TEXT",
+    })
+    _add_columns(conn, "datasets", {"user_id": "TEXT"})
+    _add_columns(conn, "schedules", {"user_id": "TEXT", "dataset": "TEXT"})
     _migrate_channel_checks(conn)
     return conn
 
@@ -229,13 +271,16 @@ def create_investigation(
     alert_id: str | None = None,
     account_ids: list[str] | None = None,
     schedule_id: str | None = None,
+    user_id: str | None = None,
+    dataset: str | None = None,
 ) -> str:
     inv_id = new_id("inv")
     conn.execute(
-        "INSERT INTO investigations (investigation_id, title, subject, trigger_source, requester, alert_id, schedule_id) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO investigations (investigation_id, title, subject, trigger_source, requester, alert_id, schedule_id, user_id, dataset) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (inv_id, title, subject, trigger_source,
-         json.dumps(requester) if requester else None, alert_id, schedule_id),
+         json.dumps(requester) if requester else None, alert_id, schedule_id,
+         user_id, dataset),
     )
     for acct in account_ids or []:
         conn.execute(
@@ -276,12 +321,19 @@ def get_investigation(conn: sqlite3.Connection, inv_id: str) -> dict | None:
     return inv
 
 
-def list_investigations(conn: sqlite3.Connection, status: str | None = None) -> list[dict]:
-    sql = "SELECT * FROM investigations"
+def list_investigations(
+    conn: sqlite3.Connection,
+    status: str | None = None,
+    user_id: str | None = None,
+) -> list[dict]:
+    sql = "SELECT * FROM investigations WHERE 1=1"
     params: list = []
     if status:
-        sql += " WHERE status = ?"
+        sql += " AND status = ?"
         params.append(status)
+    if user_id:
+        sql += " AND user_id = ?"
+        params.append(user_id)
     sql += " ORDER BY created_at DESC"
     invs = dicts(conn.execute(sql, params))
     for inv in invs:
@@ -463,15 +515,18 @@ def create_schedule(
     target: str | None = None,
     requester: dict | None = None,
     next_run_at: str | None = None,
+    user_id: str | None = None,
+    dataset: str | None = None,
 ) -> str:
     sched_id = new_id("sch")
     conn.execute(
         "INSERT INTO schedules (schedule_id, subject, source, account_ids, alert_id, "
-        "interval_seconds, channel, target, requester, next_run_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "interval_seconds, channel, target, requester, next_run_at, user_id, dataset) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (sched_id, subject, source, json.dumps(account_ids or []), alert_id,
          int(interval_seconds), channel, target,
-         json.dumps(requester) if requester else None, next_run_at),
+         json.dumps(requester) if requester else None, next_run_at,
+         user_id, dataset),
     )
     return sched_id
 
@@ -483,10 +538,14 @@ def get_schedule(conn: sqlite3.Connection, sched_id: str) -> dict | None:
     return _sched_row(row) if row else None
 
 
-def list_schedules(conn: sqlite3.Connection) -> list[dict]:
-    return [_sched_row(r) for r in conn.execute(
-        "SELECT * FROM schedules ORDER BY enabled DESC, created_at DESC"
-    )]
+def list_schedules(conn: sqlite3.Connection, user_id: str | None = None) -> list[dict]:
+    sql = "SELECT * FROM schedules"
+    params: list = []
+    if user_id:
+        sql += " WHERE user_id = ?"
+        params.append(user_id)
+    sql += " ORDER BY enabled DESC, created_at DESC"
+    return [_sched_row(r) for r in conn.execute(sql, params)]
 
 
 def due_schedules(conn: sqlite3.Connection) -> list[dict]:
@@ -509,3 +568,126 @@ def update_schedule(conn: sqlite3.Connection, sched_id: str, **fields) -> None:
             f"UPDATE schedules SET {', '.join(sets)} WHERE schedule_id = ?",
             (*params, sched_id),
         )
+
+
+# --- users / sessions / oauth states (sign-in with Google/GitHub) ---
+
+SESSION_TTL_DAYS = 30
+OAUTH_STATE_TTL_MINUTES = 10
+
+
+def _utc_iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def upsert_user(
+    conn: sqlite3.Connection,
+    provider: str,
+    provider_sub: str,
+    email: str | None,
+    name: str | None,
+    avatar_url: str | None,
+) -> str:
+    """Find-or-create the user for an OAuth identity; refreshes profile fields
+    and last_login_at. Returns user_id."""
+    row = conn.execute(
+        "SELECT user_id FROM users WHERE provider = ? AND provider_sub = ?",
+        (provider, provider_sub),
+    ).fetchone()
+    now = _utc_iso(datetime.now(timezone.utc))
+    if row:
+        user_id = row["user_id"]
+        conn.execute(
+            "UPDATE users SET email = ?, name = ?, avatar_url = ?, last_login_at = ? "
+            "WHERE user_id = ?",
+            (email, name, avatar_url, now, user_id),
+        )
+        return user_id
+    user_id = new_id("usr")
+    conn.execute(
+        "INSERT INTO users (user_id, provider, provider_sub, email, name, avatar_url, last_login_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (user_id, provider, provider_sub, email, name, avatar_url, now),
+    )
+    return user_id
+
+
+def get_user(conn: sqlite3.Connection, user_id: str) -> dict | None:
+    row = conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
+    if not row:
+        return None
+    user = dict(row)
+    user["onboarded"] = bool(user["onboarded"])
+    return user
+
+
+def update_user(conn: sqlite3.Connection, user_id: str, **fields) -> None:
+    allowed = {"email", "name", "avatar_url", "dataset", "onboarded", "last_login_at"}
+    sets, params = [], []
+    for k, v in fields.items():
+        if k in allowed:
+            sets.append(f"{k} = ?")
+            params.append(int(v) if k == "onboarded" else v)
+    if sets:
+        conn.execute(
+            f"UPDATE users SET {', '.join(sets)} WHERE user_id = ?",
+            (*params, user_id),
+        )
+
+
+def create_session(conn: sqlite3.Connection, user_id: str) -> str:
+    """Returns the raw cookie token; only its hash is stored."""
+    token = secrets.token_urlsafe(32)
+    expires = _utc_iso(datetime.now(timezone.utc) + timedelta(days=SESSION_TTL_DAYS))
+    conn.execute(
+        "INSERT INTO sessions (session_id, user_id, expires_at) VALUES (?, ?, ?)",
+        (hashlib.sha256(token.encode()).hexdigest(), user_id, expires),
+    )
+    return token
+
+
+def get_session_user(conn: sqlite3.Connection, token: str | None) -> dict | None:
+    """Cookie token -> user dict, or None (invalid/expired session)."""
+    if not token:
+        return None
+    sid = hashlib.sha256(token.encode()).hexdigest()
+    row = conn.execute(
+        "SELECT s.session_id, u.* FROM sessions s JOIN users u ON u.user_id = s.user_id "
+        "WHERE s.session_id = ? AND s.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+        (sid,),
+    ).fetchone()
+    if not row:
+        return None
+    user = dict(row)
+    user.pop("session_id", None)
+    user["onboarded"] = bool(user["onboarded"])
+    return user
+
+
+def delete_session(conn: sqlite3.Connection, token: str | None) -> None:
+    if token:
+        conn.execute(
+            "DELETE FROM sessions WHERE session_id = ?",
+            (hashlib.sha256(token.encode()).hexdigest(),),
+        )
+
+
+def create_oauth_state(conn: sqlite3.Connection, provider: str) -> str:
+    conn.execute("DELETE FROM oauth_states WHERE created_at < "
+                 "strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day')")
+    state = secrets.token_urlsafe(24)
+    conn.execute(
+        "INSERT INTO oauth_states (state, provider) VALUES (?, ?)", (state, provider))
+    return state
+
+
+def pop_oauth_state(conn: sqlite3.Connection, provider: str, state: str) -> bool:
+    """Consume a CSRF state: True when it exists, matches the provider and is
+    fresh (< TTL). Deletes it either way so it can't be replayed."""
+    row = conn.execute(
+        "SELECT 1 FROM oauth_states WHERE state = ? AND provider = ? AND "
+        "created_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?)",
+        (state, provider, f"-{OAUTH_STATE_TTL_MINUTES} minutes"),
+    ).fetchone()
+    conn.execute("DELETE FROM oauth_states WHERE state = ?", (state,))
+    return row is not None
