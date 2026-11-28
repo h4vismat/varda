@@ -4,6 +4,8 @@ varda is a local anti-money-laundering (AML) demo. It loads the bundled parties,
 
 ## Getting started
 
+Access [Varda-AML](varda-aml.fly.dev) for a live version.
+
 You need [Git](https://git-scm.com/), Bash, and Python 3.10 or newer. The command-line pipeline (ingest/detect/evaluate) uses only the standard library; the dashboard and LLM features need `requirements.txt` installed:
 
 ```sh
