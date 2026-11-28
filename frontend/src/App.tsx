@@ -24,7 +24,7 @@ export default function App() {
             <Route path="/evaluation" element={<Evaluation />} />
           </Routes>
         </main>
-        <ChatSidebar scope={scope} />
+        <ChatSidebar />
       </div>
     </ChatProvider>
   )

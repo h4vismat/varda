@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { getAlerts, type Alert, type Verdict } from '../api'
+import { MessageSquare } from 'lucide-react'
+import { useChat } from '../chat/ChatContext'
 import { ErrorState, Skeleton } from '../components/States'
 import { brl, fmtDateTime, patternTitle, severityDot, shortId } from '../lib/format'
 
@@ -38,6 +40,7 @@ export default function Alerts() {
   const [error, setError] = useState('')
   const [tick, setTick] = useState(0)
   const navigate = useNavigate()
+  const { setScope } = useChat()
 
   const pattern = params.get('pattern') ?? ''
   const severity = params.get('severity') ?? ''
@@ -123,6 +126,7 @@ export default function Alerts() {
               <th className="text-right px-4 py-2.5 font-medium">Volume</th>
               <th className="text-left px-4 py-2.5 font-medium">Window</th>
               <th className="text-left px-4 py-2.5 font-medium">Verdict</th>
+              <th className="w-10" />
             </tr>
           </thead>
           <tbody>
@@ -130,7 +134,7 @@ export default function Alerts() {
               <tr
                 key={a.alert_id}
                 onClick={() => navigate(`/alerts/${a.alert_id}`)}
-                className="border-b border-edge/50 hover:bg-panel-2 cursor-pointer transition-colors"
+                className="group border-b border-edge/50 hover:bg-panel-2 cursor-pointer transition-colors"
               >
                 <td className="px-4 py-2.5">
                   <span className="flex items-center gap-2">
@@ -149,6 +153,18 @@ export default function Alerts() {
                   {fmtDateTime(a.window_start ?? '')}
                 </td>
                 <td className="px-4 py-2.5"><VerdictBadge verdict={a.latest_verdict} /></td>
+                <td className="pr-3 text-right">
+                  <button
+                    title="Ask about this alert in chat"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setScope(a.alert_id)
+                    }}
+                    className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-accent transition-opacity"
+                  >
+                    <MessageSquare size={15} />
+                  </button>
+                </td>
               </tr>
             ))}
           </tbody>

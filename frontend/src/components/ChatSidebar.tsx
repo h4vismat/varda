@@ -96,8 +96,8 @@ function Message({ msg }: { msg: ChatMessage }) {
   )
 }
 
-export default function ChatSidebar({ scope }: { scope: string }) {
-  const { messages, send, running } = useChat()
+export default function ChatSidebar() {
+  const { messages, send, running, scope, overridden, setScope } = useChat()
   const [input, setInput] = useState('')
   const endRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -133,7 +133,18 @@ export default function ChatSidebar({ scope }: { scope: string }) {
           {scope === 'global' ? (
             'Ask about the dataset or any alert'
           ) : (
-            <>Scoped to <span className="font-mono text-accent">{shortId(scope)}</span></>
+            <span className="inline-flex items-center gap-1">
+              Scoped to <span className="font-mono text-accent">{shortId(scope)}</span>
+              {overridden && (
+                <button
+                  onClick={() => setScope(null)}
+                  title="Clear scope — back to global chat"
+                  className="text-slate-500 hover:text-slate-200 leading-none"
+                >
+                  ×
+                </button>
+              )}
+            </span>
           )}
         </div>
       </div>
