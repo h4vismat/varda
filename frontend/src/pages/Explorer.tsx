@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import ForceGraph2D from 'react-force-graph-2d'
 import { getAlerts, getEgo, type Alert, type Ego } from '../api'
+import Mascot from '../components/Mascot'
 import { brl, fmtDateTime, patternTitle, shortId } from '../lib/format'
 
 const NODE_COLORS = {
-  center: '#ffd166',
-  alert: '#e5484d',
-  sameParty: '#f4a261',
-  individual: '#4cc9c0',
-  merchant: '#7c8db5',
+  center: '#FCBF49',
+  alert: '#D62828',
+  sameParty: '#2563EB',
+  individual: '#0A0A0A',
+  merchant: '#6B6B6B',
 }
 
 export default function Explorer() {
@@ -65,7 +66,7 @@ export default function Explorer() {
       target: e.dst,
       total: e.total_minor,
       amt: `${brl(e.total_minor)}${e.n_movements > 1 ? ` ×${e.n_movements}` : ''}`,
-      label: `${e.n_movements} movements — ${brl(e.total_minor)}\n${fmtDateTime(e.first_at)} → ${fmtDateTime(e.last_at)}`,
+      label: `${e.n_movements} movimentações — ${brl(e.total_minor)}\n${fmtDateTime(e.first_at)} → ${fmtDateTime(e.last_at)}`,
     }))
     return {
       graphData: { nodes, links },
@@ -84,21 +85,21 @@ export default function Explorer() {
   return (
     <div className="max-w-6xl mx-auto px-8 py-7 space-y-5">
       <header>
-        <h1 className="text-xl font-bold text-slate-100">Network explorer</h1>
-        <p className="text-xs text-slate-500 mt-1">
-          Ego-network around an account — click a node to re-center.
+        <h1 className="font-serif text-2xl font-light text-ink">Explorador de rede</h1>
+        <p className="text-xs text-muted mt-1">
+          Rede ego ao redor de uma conta — clique num nó para recentralizar.
         </p>
       </header>
 
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1">
-          <span className="text-[10px] uppercase tracking-wider text-slate-500">Alert hub</span>
+          <span className="text-[10px] uppercase tracking-wider text-muted">Hub do alerta</span>
           <select
-            className="bg-panel border border-edge rounded-lg px-3 py-2 text-sm text-slate-200 min-w-72"
+            className="bg-white border border-edge rounded-lg px-3 py-2 text-sm text-ink min-w-72"
             value=""
             onChange={(e) => e.target.value && setCenter(e.target.value)}
           >
-            <option value="">jump to hub…</option>
+            <option value="">ir para o hub…</option>
             {alerts.map((a) => (
               <option key={a.alert_id} value={a.primary_account_id ?? ''}>
                 {patternTitle(a.pattern)} · {shortId(a.primary_account_id ?? '', 14)}
@@ -107,9 +108,9 @@ export default function Explorer() {
           </select>
         </label>
         <label className="flex flex-col gap-1">
-          <span className="text-[10px] uppercase tracking-wider text-slate-500">or account</span>
+          <span className="text-[10px] uppercase tracking-wider text-muted">ou conta</span>
           <input
-            className="bg-panel border border-edge rounded-lg px-3 py-2 text-sm font-mono text-slate-200 w-64"
+            className="bg-white border border-edge rounded-lg px-3 py-2 text-sm font-mono text-ink w-64"
             placeholder="a_…"
             value={manual}
             onChange={(e) => setManual(e.target.value)}
@@ -117,9 +118,9 @@ export default function Explorer() {
           />
         </label>
         <label className="flex flex-col gap-1">
-          <span className="text-[10px] uppercase tracking-wider text-slate-500">Depth</span>
+          <span className="text-[10px] uppercase tracking-wider text-muted">Profundidade</span>
           <select
-            className="bg-panel border border-edge rounded-lg px-3 py-2 text-sm text-slate-200"
+            className="bg-white border border-edge rounded-lg px-3 py-2 text-sm text-ink"
             value={depth}
             onChange={(e) => setDepth(Number(e.target.value))}
           >
@@ -127,46 +128,49 @@ export default function Explorer() {
           </select>
         </label>
         <label className="flex flex-col gap-1">
-          <span className="text-[10px] uppercase tracking-wider text-slate-500">Direction</span>
+          <span className="text-[10px] uppercase tracking-wider text-muted">Direção</span>
           <select
-            className="bg-panel border border-edge rounded-lg px-3 py-2 text-sm text-slate-200"
+            className="bg-white border border-edge rounded-lg px-3 py-2 text-sm text-ink"
             value={direction}
             onChange={(e) => setDirection(e.target.value as typeof direction)}
           >
-            {['both', 'out', 'in'].map((d) => <option key={d} value={d}>{d}</option>)}
+            {(['both', 'out', 'in'] as const).map((d) => (
+              <option key={d} value={d}>{{ both: 'ambos', out: 'saída', in: 'entrada' }[d]}</option>
+            ))}
           </select>
         </label>
         {ego && (
           <div className="ml-auto flex gap-2">
             {[
-              ['nodes', ego.nodes.length],
-              ['edges', ego.edges.length],
+              ['nós', ego.nodes.length],
+              ['arestas', ego.edges.length],
             ].map(([k, v]) => (
-              <div key={k} className="bg-panel border border-edge rounded-lg px-3 py-2 text-right">
-                <div className="text-[10px] uppercase tracking-wider text-slate-500">{k}</div>
-                <div className="text-sm font-semibold text-slate-100">{v}</div>
+              <div key={k} className="bg-white border border-edge rounded-lg px-3 py-2 text-right">
+                <div className="text-[10px] uppercase tracking-wider text-muted">{k}</div>
+                <div className="text-sm font-semibold text-ink">{v}</div>
               </div>
             ))}
           </div>
         )}
       </div>
 
-      {error && <div className="text-danger text-sm">{error}</div>}
+      {error && <div className="text-red text-sm">{error}</div>}
 
       {!center && (
-        <div className="bg-panel border border-edge rounded-xl p-8 text-slate-500 text-sm">
-          Pick an alert hub or paste an account ID to explore its network.
+        <div className="bg-white border border-edge rounded-xl p-8 text-muted text-sm flex flex-col items-center gap-3">
+          <Mascot size={64} />
+          Escolha o hub de um alerta ou cole um ID de conta para explorar a rede.
         </div>
       )}
 
       {center && ego && (
         <>
-          <div ref={graphRef} className="bg-panel border border-edge rounded-xl overflow-hidden">
+          <div ref={graphRef} className="bg-white border border-edge rounded-xl overflow-hidden">
             <ForceGraph2D
               width={graphSize.w}
               height={graphSize.h}
               graphData={graphData}
-              backgroundColor="#0e141c"
+              backgroundColor="#FFFFFF"
               nodeVal={(n: any) => 2 + 10 * Math.sqrt(n.vol / maxVol)}
               nodeLabel={(n: any) => n.label}
               nodeCanvasObject={(node: any, ctx, scale) => {
@@ -184,16 +188,16 @@ export default function Explorer() {
                 ctx.fillStyle = nodeColor(node)
                 ctx.fill()
                 if (node.center) {
-                  ctx.strokeStyle = '#ffd166'
+                  ctx.strokeStyle = '#0A0A0A'
                   ctx.lineWidth = 1.5
                   ctx.stroke()
                 }
                 const fs = Math.max(3, 8 / scale)
                 ctx.font = `${fs}px Sans-Serif`
                 ctx.textAlign = 'center'
-                ctx.fillStyle = '#cbd5e1'
+                ctx.fillStyle = '#0A0A0A'
                 ctx.fillText(shortId(node.id, 10), node.x, node.y + r + fs + 1)
-                ctx.fillStyle = '#8ea3b8'
+                ctx.fillStyle = '#6B6B6B'
                 ctx.fillText(shortId(node.party, 10), node.x, node.y + r + 2 * fs + 2)
               }}
               onNodeClick={(n: any) => setCenter(n.id)}
@@ -204,43 +208,43 @@ export default function Explorer() {
                 if (typeof s !== 'object' || typeof t !== 'object') return
                 const fs = Math.max(3, 7 / scale)
                 ctx.font = `${fs}px Sans-Serif`
-                ctx.fillStyle = '#8ea3b8'
+                ctx.fillStyle = '#6B6B6B'
                 ctx.textAlign = 'center'
                 ctx.fillText(link.amt, (s.x + t.x) / 2, (s.y + t.y) / 2)
               }}
               linkCanvasObjectMode={() => 'after'}
               linkDirectionalArrowLength={5}
               linkDirectionalArrowRelPos={1}
-              linkColor={() => '#2a3a4f'}
+              linkColor={() => '#C9CDD4'}
             />
-            <div className="px-4 py-2 text-[11px] text-slate-500 border-t border-edge">
-              gold = center · red = in an alert · orange = same party · teal = individual ·
-              slate = merchant · size ~ volume · width ~ amount · click to re-center
+            <div className="px-4 py-2 text-[11px] text-muted border-t border-edge">
+              amarelo = centro · vermelho = em alerta · azul = mesma parte · preto = pessoa ·
+              cinza = comerciante · tamanho ~ volume · espessura ~ valor · clique para recentralizar
             </div>
           </div>
 
-          <div className="bg-panel border border-edge rounded-xl overflow-hidden">
-            <div className="px-4 py-2.5 text-[11px] uppercase tracking-wider text-slate-500 border-b border-edge">
-              heaviest corridors
+          <div className="bg-white border border-edge rounded-xl overflow-hidden">
+            <div className="px-4 py-2.5 text-[11px] uppercase tracking-wider text-muted border-b border-edge">
+              corredores mais pesados
             </div>
             <table className="w-full text-sm">
               <thead>
-                <tr className="text-left text-[10px] uppercase tracking-wider text-slate-500 border-b border-edge">
-                  <th className="px-4 py-2 font-medium">from</th>
-                  <th className="px-4 py-2 font-medium">to</th>
-                  <th className="px-4 py-2 font-medium text-right">movements</th>
+                <tr className="text-left text-[10px] uppercase tracking-wider text-muted border-b border-edge">
+                  <th className="px-4 py-2 font-medium">de</th>
+                  <th className="px-4 py-2 font-medium">para</th>
+                  <th className="px-4 py-2 font-medium text-right">movimentações</th>
                   <th className="px-4 py-2 font-medium text-right">total</th>
-                  <th className="px-4 py-2 font-medium">window</th>
+                  <th className="px-4 py-2 font-medium">janela</th>
                 </tr>
               </thead>
               <tbody className="font-mono text-xs">
                 {ego.edges.slice(0, 15).map((e, i) => (
-                  <tr key={i} className="border-b border-edge/50 last:border-0 text-slate-300">
-                    <td className="px-4 py-2 text-teal">{shortId(e.src, 14)}</td>
-                    <td className="px-4 py-2 text-teal">{shortId(e.dst, 14)}</td>
+                  <tr key={i} className="border-b border-edge/50 last:border-0 text-ink">
+                    <td className="px-4 py-2 text-blue">{shortId(e.src, 14)}</td>
+                    <td className="px-4 py-2 text-blue">{shortId(e.dst, 14)}</td>
                     <td className="px-4 py-2 text-right">{e.n_movements}</td>
-                    <td className="px-4 py-2 text-right text-slate-100">{brl(e.total_minor)}</td>
-                    <td className="px-4 py-2 text-slate-500">{fmtDateTime(e.first_at)} → {fmtDateTime(e.last_at)}</td>
+                    <td className="px-4 py-2 text-right text-ink">{brl(e.total_minor)}</td>
+                    <td className="px-4 py-2 text-muted">{fmtDateTime(e.first_at)} → {fmtDateTime(e.last_at)}</td>
                   </tr>
                 ))}
               </tbody>

@@ -5,6 +5,7 @@ import { ChatProvider } from './chat/ChatContext'
 import Dashboard from './pages/Dashboard'
 import Alerts from './pages/Alerts'
 import CaseDetail from './pages/CaseDetail'
+import Evaluation from './pages/Evaluation'
 import Explorer from './pages/Explorer'
 
 export default function App() {
@@ -14,17 +15,18 @@ export default function App() {
 
   return (
     <ChatProvider scope={scope}>
-      <div className="flex h-screen bg-ink text-slate-200 overflow-hidden">
+      <div className="flex h-screen bg-bg text-ink overflow-hidden">
         <NavRail />
         <main className="flex-1 overflow-y-auto">
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/alerts" element={<Alerts />} />
             <Route path="/alerts/:id" element={<CaseDetail />} />
+            <Route path="/evaluation" element={<Evaluation />} />
             <Route path="/explorer" element={<Explorer />} />
           </Routes>
         </main>
-        <ChatSidebar scope={scope} />
+        <ChatSidebar />
       </div>
     </ChatProvider>
   )

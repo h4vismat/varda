@@ -21,13 +21,13 @@ def dicts(cursor: sqlite3.Cursor) -> list[dict]:
 
 
 PATTERN_DESCRIPTIONS = {
-    "fan_in": "Many senders converging on one account in a short window — classic money-mule collection.",
-    "fan_out": "One account dispersing to many receivers in a short window — distribution/smurfing.",
-    "circular_flow": "Funds looping through a chain of accounts back to the origin — layering to obscure source.",
-    "rapid_pass_through": "Money in and out of an account within minutes, retaining almost nothing.",
-    "scatter_gather": "Funds scattered across intermediaries then re-gathered — breaks the audit trail.",
-    "multi_hop_chain": "Value relayed through a chain of accounts, each hop forwarding most of it.",
-    "self_transfer": "Movements between accounts owned by the same party — ambiguous internal transfers.",
+    "fan_in": "Muitos remetentes convergindo para uma conta numa janela curta — coleta típica de conta-mula.",
+    "fan_out": "Uma conta dispersando para muitos recebedores numa janela curta — distribuição/smurfing.",
+    "circular_flow": "Fundos circulando por uma cadeia de contas de volta à origem — layering para ocultar a fonte.",
+    "rapid_pass_through": "Dinheiro entrando e saindo da conta em minutos, retendo quase nada.",
+    "scatter_gather": "Fundos espalhados por intermediários e depois reagrupados — quebra a trilha de auditoria.",
+    "multi_hop_chain": "Valor retransmitido por uma cadeia de contas, cada salto repassando a maior parte.",
+    "self_transfer": "Movimentações entre contas do mesmo titular — transferências internas ambíguas.",
 }
 
 
@@ -111,6 +111,7 @@ def alert_queue(
     pattern: str | None = None,
     severity: str | None = None,
     account_id: str | None = None,
+    verdict: str | None = None,
 ) -> list[dict]:
     """Alerts joined with their latest assessment verdict (if any)."""
     sql = """
@@ -142,6 +143,11 @@ def alert_queue(
     if severity:
         sql += " AND a.severity = ?"
         params.append(severity)
+    if verdict == "unassessed":
+        sql += " AND s.verdict IS NULL"
+    elif verdict:
+        sql += " AND s.verdict = ?"
+        params.append(verdict)
     sql += " ORDER BY a.score DESC"
     return dicts(conn.execute(sql, params))
 
@@ -160,9 +166,28 @@ def alert_accounts(conn: sqlite3.Connection, alert_id: str) -> list[dict]:
     ))
 
 
+def account_counterparties(
+    conn: sqlite3.Connection, account_id: str, limit: int = 10
+) -> list[dict]:
+    """Top counterparties of an account by total volume."""
+    return dicts(conn.execute(
+        """SELECT counterparty, COUNT(*) AS n, SUM(amount_minor) AS total_minor
+           FROM (
+               SELECT source_account_id AS counterparty, amount_minor
+               FROM movements WHERE destination_account_id = ?
+               UNION ALL
+               SELECT destination_account_id, amount_minor
+               FROM movements WHERE source_account_id = ?
+           )
+           GROUP BY counterparty ORDER BY total_minor DESC LIMIT ?""",
+        (account_id, account_id, limit),
+    ))
+
+
 def alerts_by_pattern(conn: sqlite3.Connection) -> list[dict]:
     return dicts(conn.execute(
-        """SELECT pattern, typology, severity, COUNT(*) AS n,
+        """SELECT pattern, MIN(typology) AS typology, COUNT(*) AS n,
+                  SUM(severity = 'high') AS n_high,
                   SUM(total_amount_minor) AS total_minor
            FROM alerts GROUP BY pattern ORDER BY n DESC, pattern"""
     ))
