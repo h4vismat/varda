@@ -19,6 +19,28 @@ def dicts(cursor: sqlite3.Cursor) -> list[dict]:
     return [dict(r) for r in cursor.fetchall()]
 
 
+PATTERN_DESCRIPTIONS = {
+    "fan_in": "Many senders converging on one account in a short window — classic money-mule collection.",
+    "fan_out": "One account dispersing to many receivers in a short window — distribution/smurfing.",
+    "circular_flow": "Funds looping through a chain of accounts back to the origin — layering to obscure source.",
+    "rapid_pass_through": "Money in and out of an account within minutes, retaining almost nothing.",
+    "scatter_gather": "Funds scattered across intermediaries then re-gathered — breaks the audit trail.",
+    "multi_hop_chain": "Value relayed through a chain of accounts, each hop forwarding most of it.",
+    "self_transfer": "Movements between accounts owned by the same party — ambiguous internal transfers.",
+}
+
+
+def ensure_db() -> sqlite3.Connection:
+    """Connect, building the DB (ingest + detect) on first use."""
+    if not DB_PATH.exists():
+        from app.ingest import ingest
+        from app.detect import run as detect
+
+        ingest()
+        detect()
+    return connect()
+
+
 # --- alerts (written by detect.py, read by UI + LLM tools) ---
 
 def insert_alert(
@@ -87,6 +109,7 @@ def alert_queue(
     conn: sqlite3.Connection,
     pattern: str | None = None,
     severity: str | None = None,
+    account_id: str | None = None,
 ) -> list[dict]:
     """Alerts joined with their latest assessment verdict (if any)."""
     sql = """
@@ -102,6 +125,16 @@ def alert_queue(
         WHERE 1=1
     """
     params: list = []
+    if account_id:
+        sql += """
+            AND EXISTS (
+                SELECT 1 FROM alert_movements am
+                JOIN movements m ON m.movement_id = am.movement_id
+                WHERE am.alert_id = a.alert_id
+                  AND (m.source_account_id = ? OR m.destination_account_id = ?)
+            )
+        """
+        params += [account_id, account_id]
     if pattern:
         sql += " AND a.pattern = ?"
         params.append(pattern)
@@ -110,6 +143,34 @@ def alert_queue(
         params.append(severity)
     sql += " ORDER BY a.score DESC"
     return dicts(conn.execute(sql, params))
+
+
+def alert_accounts(conn: sqlite3.Connection, alert_id: str) -> list[dict]:
+    """Accounts (with party info) touched by an alert's evidence movements."""
+    return dicts(conn.execute(
+        """SELECT DISTINCT a.account_id, a.account_type,
+                          p.party_id, p.tax_number_type, p.tax_number
+           FROM movements m
+           JOIN accounts a ON a.account_id IN (m.source_account_id, m.destination_account_id)
+           JOIN parties p ON p.party_id = a.party_id
+           JOIN alert_movements am ON am.movement_id = m.movement_id
+           WHERE am.alert_id = ?""",
+        (alert_id,),
+    ))
+
+
+def alerts_by_pattern(conn: sqlite3.Connection) -> list[dict]:
+    return dicts(conn.execute(
+        """SELECT pattern, typology, severity, COUNT(*) AS n,
+                  SUM(total_amount_minor) AS total_minor
+           FROM alerts GROUP BY pattern ORDER BY n DESC, pattern"""
+    ))
+
+
+def alerts_by_severity(conn: sqlite3.Connection) -> list[dict]:
+    return dicts(conn.execute(
+        "SELECT severity, COUNT(*) AS n FROM alerts GROUP BY severity"
+    ))
 
 
 # --- assessments + notes (written by LLM agent / UI) ---
@@ -265,7 +326,7 @@ def dataset_stats(conn: sqlite3.Connection) -> dict:
             f"SELECT COUNT(*) FROM {table}"
         ).fetchone()
     rng = conn.execute(
-        "SELECT MIN(settled_at), MAX(settled_at) FROM movements"
+        "SELECT MIN(settled_at), MAX(settled_at), SUM(amount_minor) FROM movements"
     ).fetchone()
-    stats["first_settled_at"], stats["last_settled_at"] = rng
+    stats["first_settled_at"], stats["last_settled_at"], stats["volume_minor"] = rng
     return stats
