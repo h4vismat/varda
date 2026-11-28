@@ -81,13 +81,83 @@ CREATE TABLE IF NOT EXISTS delivery_log (
     delivery_id      TEXT PRIMARY KEY,
     report_id        TEXT REFERENCES reports(report_id),
     investigation_id TEXT REFERENCES investigations(investigation_id),
-    channel          TEXT NOT NULL CHECK (channel IN ('slack', 'teams', 'gmail', 'simulated')),
+    channel          TEXT NOT NULL CHECK (channel IN ('slack', 'teams', 'gmail', 'resend', 'simulated')),
     target           TEXT,
     status           TEXT NOT NULL CHECK (status IN ('sent', 'simulated', 'failed')),
     detail           TEXT,
     created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+
+CREATE TABLE IF NOT EXISTS schedules (
+    schedule_id      TEXT PRIMARY KEY,
+    subject          TEXT,
+    source           TEXT NOT NULL DEFAULT 'simulated',
+    account_ids      TEXT NOT NULL DEFAULT '[]',
+    alert_id         TEXT,
+    interval_seconds INTEGER NOT NULL,
+    channel          TEXT NOT NULL DEFAULT 'simulated'
+                     CHECK (channel IN ('slack', 'teams', 'gmail', 'resend', 'simulated')),
+    target           TEXT,
+    requester        TEXT,
+    enabled          INTEGER NOT NULL DEFAULT 1,
+    next_run_at      TEXT,
+    last_run_at      TEXT,
+    last_investigation_id TEXT,
+    created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(enabled, next_run_at);
 """
+
+# CREATE statements reissued when migrating CHECK constraints
+_CHANNEL_TABLES = {
+    "delivery_log": """CREATE TABLE delivery_log (
+    delivery_id      TEXT PRIMARY KEY,
+    report_id        TEXT REFERENCES reports(report_id),
+    investigation_id TEXT REFERENCES investigations(investigation_id),
+    channel          TEXT NOT NULL CHECK (channel IN ('slack', 'teams', 'gmail', 'resend', 'simulated')),
+    target           TEXT,
+    status           TEXT NOT NULL CHECK (status IN ('sent', 'simulated', 'failed')),
+    detail           TEXT,
+    created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+)""",
+    "schedules": """CREATE TABLE schedules (
+    schedule_id      TEXT PRIMARY KEY,
+    subject          TEXT,
+    source           TEXT NOT NULL DEFAULT 'simulated',
+    account_ids      TEXT NOT NULL DEFAULT '[]',
+    alert_id         TEXT,
+    interval_seconds INTEGER NOT NULL,
+    channel          TEXT NOT NULL DEFAULT 'simulated'
+                     CHECK (channel IN ('slack', 'teams', 'gmail', 'resend', 'simulated')),
+    target           TEXT,
+    requester        TEXT,
+    enabled          INTEGER NOT NULL DEFAULT 1,
+    next_run_at      TEXT,
+    last_run_at      TEXT,
+    last_investigation_id TEXT,
+    created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+)""",
+}
+
+
+def _migrate_channel_checks(conn: sqlite3.Connection) -> None:
+    """Rebuild channel-CHECKed tables when they predate the 'resend' value.
+    SQLite can't alter CHECK constraints — rename, recreate, copy, drop."""
+    for name, create_sql in _CHANNEL_TABLES.items():
+        row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (name,)
+        ).fetchone()
+        if row and "'resend'" not in row["sql"]:
+            conn.execute(f"ALTER TABLE {name} RENAME TO {name}_old")
+            conn.execute(create_sql)
+            conn.execute(f"INSERT INTO {name} SELECT * FROM {name}_old")
+            conn.execute(f"DROP TABLE {name}_old")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(enabled, next_run_at)")
+    # gmail channel retired in favour of resend — migrate stored references
+    conn.execute("UPDATE schedules SET channel='resend' WHERE channel='gmail'")
+    conn.execute("UPDATE delivery_log SET channel='resend' WHERE channel='gmail'")
+    conn.commit()
 
 
 def connect_app(db_path: Path = APP_DB_PATH) -> sqlite3.Connection:
@@ -101,6 +171,10 @@ def connect_app(db_path: Path = APP_DB_PATH) -> sqlite3.Connection:
 def ensure_app_db(db_path: Path = APP_DB_PATH) -> sqlite3.Connection:
     conn = connect_app(db_path)
     conn.executescript(SCHEMA)
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(investigations)")}
+    if "schedule_id" not in cols:
+        conn.execute("ALTER TABLE investigations ADD COLUMN schedule_id TEXT")
+    _migrate_channel_checks(conn)
     return conn
 
 
@@ -142,13 +216,14 @@ def create_investigation(
     requester: dict | None = None,
     alert_id: str | None = None,
     account_ids: list[str] | None = None,
+    schedule_id: str | None = None,
 ) -> str:
     inv_id = new_id("inv")
     conn.execute(
-        "INSERT INTO investigations (investigation_id, title, subject, trigger_source, requester, alert_id) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO investigations (investigation_id, title, subject, trigger_source, requester, alert_id, schedule_id) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
         (inv_id, title, subject, trigger_source,
-         json.dumps(requester) if requester else None, alert_id),
+         json.dumps(requester) if requester else None, alert_id, schedule_id),
     )
     for acct in account_ids or []:
         conn.execute(
@@ -349,3 +424,76 @@ def list_deliveries(
     sql += " ORDER BY created_at DESC LIMIT ?"
     params.append(limit)
     return dicts(conn.execute(sql, params))
+
+
+# --- schedules (recurring investigations) ---
+
+def _sched_row(row: sqlite3.Row) -> dict:
+    sched = dict(row)
+    for key in ("account_ids", "requester"):
+        try:
+            sched[key] = json.loads(sched[key]) if sched.get(key) else (
+                [] if key == "account_ids" else None)
+        except json.JSONDecodeError:
+            sched[key] = [] if key == "account_ids" else None
+    sched["enabled"] = bool(sched["enabled"])
+    return sched
+
+
+def create_schedule(
+    conn: sqlite3.Connection,
+    subject: str | None,
+    source: str,
+    interval_seconds: int,
+    channel: str,
+    account_ids: list[str] | None = None,
+    alert_id: str | None = None,
+    target: str | None = None,
+    requester: dict | None = None,
+    next_run_at: str | None = None,
+) -> str:
+    sched_id = new_id("sch")
+    conn.execute(
+        "INSERT INTO schedules (schedule_id, subject, source, account_ids, alert_id, "
+        "interval_seconds, channel, target, requester, next_run_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (sched_id, subject, source, json.dumps(account_ids or []), alert_id,
+         int(interval_seconds), channel, target,
+         json.dumps(requester) if requester else None, next_run_at),
+    )
+    return sched_id
+
+
+def get_schedule(conn: sqlite3.Connection, sched_id: str) -> dict | None:
+    row = conn.execute(
+        "SELECT * FROM schedules WHERE schedule_id = ?", (sched_id,)
+    ).fetchone()
+    return _sched_row(row) if row else None
+
+
+def list_schedules(conn: sqlite3.Connection) -> list[dict]:
+    return [_sched_row(r) for r in conn.execute(
+        "SELECT * FROM schedules ORDER BY enabled DESC, created_at DESC"
+    )]
+
+
+def due_schedules(conn: sqlite3.Connection) -> list[dict]:
+    return [_sched_row(r) for r in conn.execute(
+        "SELECT * FROM schedules WHERE enabled = 1 AND next_run_at IS NOT NULL "
+        "AND next_run_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now') "
+        "ORDER BY next_run_at"
+    )]
+
+
+def update_schedule(conn: sqlite3.Connection, sched_id: str, **fields) -> None:
+    allowed = {"enabled", "next_run_at", "last_run_at", "last_investigation_id"}
+    sets, params = [], []
+    for k, v in fields.items():
+        if k in allowed:
+            sets.append(f"{k} = ?")
+            params.append(int(v) if k == "enabled" else v)
+    if sets:
+        conn.execute(
+            f"UPDATE schedules SET {', '.join(sets)} WHERE schedule_id = ?",
+            (*params, sched_id),
+        )

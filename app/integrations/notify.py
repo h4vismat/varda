@@ -10,8 +10,6 @@ import base64
 import hashlib
 import hmac
 import json
-import smtplib
-from email.message import EmailMessage
 
 import requests
 
@@ -23,6 +21,7 @@ except ImportError:  # running with app/ itself on sys.path (uvicorn api:app)
     from integrations import settings as integ
 
 SLACK_API = "https://slack.com/api"
+RESEND_API = "https://api.resend.com"
 CHAT_LIMIT = 3500  # keep chat messages readable; full report lives in the console
 
 
@@ -68,6 +67,26 @@ def slack_post_message(settings: dict[str, str], text: str,
         return {"ok": False, "error": data.get("error") or f"HTTP {resp.status_code}"}
     except Exception as e:  # noqa: BLE001 - surfaced in delivery_log
         return {"ok": False, "error": str(e)}
+
+
+def slack_user_email(settings: dict[str, str], user_id: str) -> str | None:
+    """Best-effort lookup of a Slack user's e-mail (needs users:read.email)."""
+    token = settings.get("slack_bot_token", "")
+    if not token or not user_id:
+        return None
+    try:
+        resp = requests.get(
+            f"{SLACK_API}/users.info",
+            headers={"Authorization": f"Bearer {token}"},
+            params={"user": user_id},
+            timeout=10,
+        )
+        data = resp.json()
+        if data.get("ok"):
+            return ((data.get("user") or {}).get("profile") or {}).get("email")
+    except Exception:
+        pass
+    return None
 
 
 def slack_open_socket_url(app_token: str) -> str | None:
@@ -119,27 +138,36 @@ def teams_post_message(settings: dict[str, str], text: str,
         return {"ok": False, "error": str(e)}
 
 
-# --- gmail (smtp) ---
+# --- resend (email api) ---
 
-def gmail_send(settings: dict[str, str], subject: str, body_md: str,
-               to: str | None = None) -> dict:
-    user = settings.get("gmail_user", "")
-    password = settings.get("gmail_app_password", "")
-    to = to or settings.get("gmail_to", "")
-    if not user or not password:
-        return {"ok": False, "error": "gmail_user/gmail_app_password não configurados"}
+def resend_send(settings: dict[str, str], subject: str, body_md: str,
+                to: str | None = None) -> dict:
+    key = settings.get("resend_api_key", "")
+    to = to or settings.get("resend_to", "")
+    if not key:
+        return {"ok": False, "error": "resend_api_key não configurado"}
     if not to:
         return {"ok": False, "error": "nenhum destinatário informado"}
-    msg = EmailMessage()
-    msg["From"] = settings.get("gmail_from") or user
-    msg["To"] = to
-    msg["Subject"] = subject
-    msg.set_content(body_md)
+    payload = {
+        "from": settings.get("resend_from") or "Varda <onboarding@resend.dev>",
+        "to": [to],
+        "subject": subject,
+        "text": body_md,
+    }
     try:
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as smtp:
-            smtp.login(user, password)
-            smtp.send_message(msg)
-        return {"ok": True, "to": to}
+        resp = requests.post(
+            f"{RESEND_API}/emails",
+            headers={"Authorization": f"Bearer {key}"},
+            json=payload,
+            timeout=15,
+        )
+        try:
+            data = resp.json()
+        except Exception:
+            data = {}
+        if resp.ok:
+            return {"ok": True, "to": to, "id": data.get("id")}
+        return {"ok": False, "error": data.get("message") or f"HTTP {resp.status_code}"}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "error": str(e)}
 
@@ -160,8 +188,8 @@ def deliver_report(conn, report: dict, channel: str,
     elif channel == "teams":
         result = teams_post_message(settings, f"**{title}**\n\n{body}",
                                     webhook_url=target, title=title)
-    elif channel == "gmail":
-        result = gmail_send(settings, f"[Varda] {title}", body, to=target)
+    elif channel == "resend":
+        result = resend_send(settings, f"[Varda] {title}", body, to=target)
     elif channel == "simulated":
         result = {"ok": True, "would_send": {"title": title, "body_len": len(body),
                                              "target": target}}
@@ -190,9 +218,9 @@ def test_channel(conn, channel: str) -> dict:
         result = slack_post_message(settings, "✅ Varda: integração Slack funcionando.")
     elif channel == "teams":
         result = teams_post_message(settings, "✅ **Varda**: integração Teams funcionando.")
-    elif channel == "gmail":
-        result = gmail_send(settings, "[Varda] teste de integração",
-                            "Este é um e-mail de teste do Varda.")
+    elif channel == "resend":
+        result = resend_send(settings, "[Varda] teste de integração",
+                             "Este é um e-mail de teste do Varda.")
     elif channel == "simulated":
         result = {"ok": True, "would_send": {"text": "teste"}}
     else:

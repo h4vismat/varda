@@ -17,12 +17,10 @@ SETTING_KEYS: dict[str, bool] = {
     "teams_enabled": False,
     "teams_incoming_webhook": True,  # channel webhook URL used to post reports
     "teams_outgoing_secret": True,   # HMAC shared secret for outgoing webhooks
-    # gmail
-    "gmail_enabled": False,
-    "gmail_user": False,
-    "gmail_app_password": True,
-    "gmail_from": False,           # defaults to gmail_user
-    "gmail_to": False,             # default recipient for reports
+    # resend (email API)
+    "resend_api_key": True,        # re_…
+    "resend_from": False,          # e.g. "Varda <onboarding@resend.dev>"
+    "resend_to": False,            # default recipient for reports
     # behaviour
     "auto_deliver": False,         # '1' -> auto-send report to requester channel
 }
@@ -71,3 +69,27 @@ def apply_updates(conn, updates: dict[str, str]) -> list[str]:
         appdb.set_setting(conn, key, str(value).strip())
         written.append(key)
     return written
+
+
+# env var -> setting key: seeds credentials from .env / fly secrets on startup
+ENV_KEYS = {
+    "RESEND_API_KEY": "resend_api_key",
+    "RESEND_FROM": "resend_from",
+    "RESEND_TO": "resend_to",
+}
+
+
+def bootstrap_env(conn) -> list[str]:
+    """Write env-provided values into empty settings slots (DB stays the
+    source of truth — the UI value wins once set)."""
+    import os
+
+    seeded = []
+    for env_key, key in ENV_KEYS.items():
+        value = os.environ.get(env_key, "").strip()
+        if value and not appdb.get_setting(conn, key):
+            appdb.set_setting(conn, key, value)
+            seeded.append(key)
+    if seeded:
+        conn.commit()
+    return seeded
