@@ -61,19 +61,6 @@ const SECTIONS: { id: string; title: string; channel?: Channel; desc: string; fi
     ],
   },
   {
-    id: 'gmail',
-    title: 'Gmail',
-    channel: 'gmail',
-    desc: 'Envio de relatórios por e-mail via SMTP do Gmail (requer senha de app, não a senha da conta).',
-    fields: [
-      { key: 'gmail_enabled', label: 'Ativado' },
-      { key: 'gmail_user', label: 'Usuário Gmail', placeholder: 'voce@gmail.com' },
-      { key: 'gmail_app_password', label: 'Senha de app', secret: true },
-      { key: 'gmail_from', label: 'Remetente (opcional)' },
-      { key: 'gmail_to', label: 'Destinatário padrão' },
-    ],
-  },
-  {
     id: 'geral',
     title: 'Comportamento',
     desc: 'Como o agente responde após concluir uma investigação.',
@@ -187,7 +174,7 @@ export default function Settings() {
       <header>
         <h1 className="font-serif text-2xl font-light text-ink">Configurações</h1>
         <p className="text-sm text-muted mt-1">
-          Integrações do agente Varda — menções entram por Slack/Teams, relatórios saem por Slack, Teams, Resend ou Gmail.
+          Integrações do agente Varda — menções entram por Slack/Teams, relatórios saem por Slack, Teams ou Resend.
         </p>
       </header>
 

@@ -36,6 +36,7 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 @asynccontextmanager
 async def lifespan(_app):
     conn = appdb.ensure_app_db()
+    integ.bootstrap_env(conn)  # .env / fly secrets -> settings table
     conn.close()
     try:
         socket_mode.ensure_running()
@@ -367,7 +368,7 @@ def get_report(report_id: str):
 
 
 class DeliverRequest(BaseModel):
-    channel: str  # slack | teams | gmail | resend | simulated
+    channel: str  # slack | teams | resend | simulated
     target: str | None = None
 
 

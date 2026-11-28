@@ -10,8 +10,6 @@ import base64
 import hashlib
 import hmac
 import json
-import smtplib
-from email.message import EmailMessage
 
 import requests
 
@@ -140,31 +138,6 @@ def teams_post_message(settings: dict[str, str], text: str,
         return {"ok": False, "error": str(e)}
 
 
-# --- gmail (smtp) ---
-
-def gmail_send(settings: dict[str, str], subject: str, body_md: str,
-               to: str | None = None) -> dict:
-    user = settings.get("gmail_user", "")
-    password = settings.get("gmail_app_password", "")
-    to = to or settings.get("gmail_to", "")
-    if not user or not password:
-        return {"ok": False, "error": "gmail_user/gmail_app_password não configurados"}
-    if not to:
-        return {"ok": False, "error": "nenhum destinatário informado"}
-    msg = EmailMessage()
-    msg["From"] = settings.get("gmail_from") or user
-    msg["To"] = to
-    msg["Subject"] = subject
-    msg.set_content(body_md)
-    try:
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as smtp:
-            smtp.login(user, password)
-            smtp.send_message(msg)
-        return {"ok": True, "to": to}
-    except Exception as e:  # noqa: BLE001
-        return {"ok": False, "error": str(e)}
-
-
 # --- resend (email api) ---
 
 def resend_send(settings: dict[str, str], subject: str, body_md: str,
@@ -215,8 +188,6 @@ def deliver_report(conn, report: dict, channel: str,
     elif channel == "teams":
         result = teams_post_message(settings, f"**{title}**\n\n{body}",
                                     webhook_url=target, title=title)
-    elif channel == "gmail":
-        result = gmail_send(settings, f"[Varda] {title}", body, to=target)
     elif channel == "resend":
         result = resend_send(settings, f"[Varda] {title}", body, to=target)
     elif channel == "simulated":
@@ -247,9 +218,6 @@ def test_channel(conn, channel: str) -> dict:
         result = slack_post_message(settings, "✅ Varda: integração Slack funcionando.")
     elif channel == "teams":
         result = teams_post_message(settings, "✅ **Varda**: integração Teams funcionando.")
-    elif channel == "gmail":
-        result = gmail_send(settings, "[Varda] teste de integração",
-                            "Este é um e-mail de teste do Varda.")
     elif channel == "resend":
         result = resend_send(settings, "[Varda] teste de integração",
                              "Este é um e-mail de teste do Varda.")
