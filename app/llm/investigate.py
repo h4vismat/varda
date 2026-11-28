@@ -23,6 +23,11 @@ except ImportError:  # running with app/ itself on sys.path (uvicorn api:app)
 
 MODEL = "gpt-4o-mini"
 MAX_ITERATIONS = 24
+# gpt-4o-mini caps at 128k tokens; ~4 chars/token leaves ~90k tokens of
+# headroom once stubbed results are counted. Raw tool payloads stay
+# persisted in investigation_steps — the model only loses the verbatim rows.
+CONTEXT_BUDGET_CHARS = 360_000
+CONTEXT_KEEP_TOOL_RESULTS = 6
 
 Event = dict
 
@@ -186,6 +191,27 @@ def _dispatch(app_conn, data_conn, inv_id: str, name: str, args: dict) -> str:
     return json.dumps(result, default=str)
 
 
+def _compact_convo(convo: list[dict]) -> None:
+    """Stub out the oldest tool results once the conversation exceeds
+    CONTEXT_BUDGET_CHARS. Tool-call pairing is preserved (stub messages keep
+    their tool_call_id); the newest results stay verbatim so the model can
+    cite movement_ids in evidence."""
+    total = sum(
+        len(m["content"]) for m in convo
+        if isinstance(m.get("content"), str))
+    if total <= CONTEXT_BUDGET_CHARS:
+        return
+    tool_msgs = [m for m in convo if m.get("role") == "tool"]
+    for m in tool_msgs[: len(tool_msgs) - CONTEXT_KEEP_TOOL_RESULTS]:
+        if total <= CONTEXT_BUDGET_CHARS:
+            break
+        old = len(m["content"])
+        m["content"] = (
+            f"<result elided — {old} chars; full payload persisted "
+            "in investigation_steps>")
+        total -= old
+
+
 def _scope_message(inv: dict, accounts: list[str]) -> str:
     lines = [f"Investigation {inv['investigation_id']}: {inv['title']}"]
     if inv.get("subject"):
@@ -234,6 +260,7 @@ def run_investigation(
         ]
 
         for _ in range(MAX_ITERATIONS):
+            _compact_convo(convo)
             try:
                 resp = client.chat.completions.create(
                     model=MODEL, messages=convo, tools=ALL_TOOL_DEFS,
