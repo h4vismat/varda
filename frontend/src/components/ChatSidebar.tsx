@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { useChat, type ChatMessage } from '../chat/ChatContext'
 import type { ChatEvent } from '../api'
 import { shortId } from '../lib/format'
@@ -73,8 +74,8 @@ function Message({ msg }: { msg: ChatMessage }) {
         </div>
       )}
       {msg.content && (
-        <div className="text-sm text-slate-200 prose-sm prose-invert max-w-none [&_h1]:text-base [&_h2]:text-sm [&_h3]:text-sm [&_code]:text-accent [&_code]:font-mono">
-          <Markdown>{msg.content}</Markdown>
+        <div className="text-sm text-slate-200 prose-sm prose-invert max-w-none [&_h1]:text-base [&_h2]:text-sm [&_h3]:text-sm [&_code]:text-accent [&_code]:font-mono [&_table]:text-xs [&_th]:border-b [&_th]:border-edge [&_th]:px-2 [&_th]:py-1 [&_td]:px-2 [&_td]:py-1 [&_td]:border-b [&_td]:border-edge/40">
+          <Markdown remarkPlugins={[remarkGfm]}>{msg.content}</Markdown>
         </div>
       )}
       {msg.streaming && !msg.content && evCards.length === 0 && (
@@ -117,10 +118,28 @@ export default function ChatSidebar({ scope }: { scope: string }) {
         {messages.length === 0 && (
           <div className="text-xs text-slate-500 space-y-2 mt-2">
             <p>The investigator can query the live dataset with tools — every lookup shows up as an evidence card.</p>
-            <div className="space-y-1 text-slate-400">
-              <div className="bg-panel-2 rounded px-2 py-1.5">"What do the highest-severity alerts have in common?"</div>
-              <div className="bg-panel-2 rounded px-2 py-1.5">"Assess this alert — escalate or dismiss?"</div>
-              <div className="bg-panel-2 rounded px-2 py-1.5">"Trace the flow around the hub account."</div>
+            <div className="space-y-1">
+              {(scope === 'global'
+                ? [
+                    'What do the highest-severity alerts have in common?',
+                    'Summarize the alert queue by pattern.',
+                    'Which alerts look like benign payroll or retail activity?',
+                  ]
+                : [
+                    'Assess this alert — escalate or dismiss?',
+                    'Trace the flow around the hub account.',
+                    'Are there similar alerts involving the same accounts?',
+                  ]
+              ).map((q) => (
+                <button
+                  key={q}
+                  onClick={() => send(q)}
+                  disabled={running}
+                  className="block w-full text-left bg-panel-2 hover:bg-edge/60 border border-edge/50 rounded px-2 py-1.5 text-slate-400 hover:text-slate-200 transition-colors disabled:opacity-40"
+                >
+                  {q}
+                </button>
+              ))}
             </div>
           </div>
         )}

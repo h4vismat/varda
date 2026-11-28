@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import ForceGraph2D from 'react-force-graph-2d'
 import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { Scatter, ScatterChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { chat, getAlert, type AlertDetail } from '../api'
+import { addNote, chat, getAlert, type AlertDetail } from '../api'
 import { brl, fmtDateTime, patternTitle, shortId } from '../lib/format'
 
-const TABS = ['Network', 'Evidence', 'Parties', 'Timeline', 'Assessments'] as const
+const TABS = ['Network', 'Evidence', 'Parties', 'Timeline', 'Assessments', 'Notes'] as const
 
 const VERDICT_ICON: Record<string, string> = {
   escalate: '🚨',
@@ -35,6 +36,9 @@ export default function CaseDetail() {
   const [sar, setSar] = useState('')
   const [sarSteps, setSarSteps] = useState<string[]>([])
   const [sarRunning, setSarRunning] = useState(false)
+  const [noteText, setNoteText] = useState('')
+  const [noteAuthor, setNoteAuthor] = useState('')
+  const [noteSaving, setNoteSaving] = useState(false)
   const graphRef = useRef<HTMLDivElement>(null)
   const [graphSize, setGraphSize] = useState({ w: 700, h: 420 })
 
@@ -83,6 +87,20 @@ export default function CaseDetail() {
       })),
     [detail],
   )
+
+  const submitNote = async () => {
+    const body = noteText.trim()
+    if (!body || !id || noteSaving) return
+    setNoteSaving(true)
+    try {
+      await addNote(id, body, noteAuthor.trim() || undefined)
+      setNoteText('')
+      await load()
+      setTab('Notes')
+    } finally {
+      setNoteSaving(false)
+    }
+  }
 
   const generateSar = async () => {
     if (!id || sarRunning) return
@@ -175,6 +193,9 @@ export default function CaseDetail() {
             {t}
             {t === 'Assessments' && detail.assessments.length > 0 && (
               <span className="ml-1.5 text-[10px] text-slate-400">({detail.assessments.length})</span>
+            )}
+            {t === 'Notes' && detail.notes.length > 0 && (
+              <span className="ml-1.5 text-[10px] text-slate-400">({detail.notes.length})</span>
             )}
           </button>
         ))}
@@ -307,12 +328,54 @@ export default function CaseDetail() {
                 <details className="mt-2">
                   <summary className="text-xs text-accent cursor-pointer">SAR report</summary>
                   <div className="prose-sm prose-invert max-w-none mt-2 text-sm text-slate-300">
-                    <Markdown>{a.report_md}</Markdown>
+                    <Markdown remarkPlugins={[remarkGfm]}>{a.report_md}</Markdown>
                   </div>
                 </details>
               )}
             </div>
           ))}
+        </div>
+      )}
+
+      {tab === 'Notes' && (
+        <div className="space-y-3">
+          {detail.notes.length === 0 && (
+            <div className="text-sm text-slate-500 bg-panel border border-edge rounded-xl p-6 text-center">
+              No notes yet — add the first one below.
+            </div>
+          )}
+          {detail.notes.map((n) => (
+            <div key={n.note_id} className="bg-panel border border-edge rounded-xl px-4 py-3">
+              <p className="text-sm text-slate-200 whitespace-pre-wrap">{n.body}</p>
+              <div className="text-[11px] text-slate-500 font-mono mt-2">
+                {n.author || 'analyst'} · {fmtDateTime(n.created_at)}
+              </div>
+            </div>
+          ))}
+          <div className="bg-panel border border-edge rounded-xl p-4 space-y-2">
+            <textarea
+              value={noteText}
+              onChange={(e) => setNoteText(e.target.value)}
+              rows={3}
+              placeholder="Add an analyst note…"
+              className="w-full bg-panel-2 border border-edge rounded-lg px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-accent/60 resize-y"
+            />
+            <div className="flex gap-2">
+              <input
+                value={noteAuthor}
+                onChange={(e) => setNoteAuthor(e.target.value)}
+                placeholder="author (optional)"
+                className="flex-1 bg-panel-2 border border-edge rounded-lg px-3 py-1.5 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-accent/60"
+              />
+              <button
+                onClick={submitNote}
+                disabled={noteSaving || !noteText.trim()}
+                className="bg-accent text-ink font-semibold text-sm rounded-lg px-4 py-1.5 disabled:opacity-40 hover:bg-amber-300 transition-colors"
+              >
+                {noteSaving ? 'Saving…' : 'Add note'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -346,7 +409,7 @@ export default function CaseDetail() {
         )}
         {sar && (
           <div className="prose-sm prose-invert max-w-none text-sm text-slate-200 [&_h1]:text-lg [&_h2]:text-base [&_code]:text-accent [&_code]:font-mono">
-            <Markdown>{sar}</Markdown>
+            <Markdown remarkPlugins={[remarkGfm]}>{sar}</Markdown>
           </div>
         )}
         {!sar && !sarRunning && (

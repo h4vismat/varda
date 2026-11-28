@@ -10,6 +10,7 @@ import os
 import queue
 import sys
 import threading
+import uuid
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -78,6 +79,22 @@ def alert_detail(alert_id: str):
         "assessments": db.get_assessments(conn, alert_id),
         "notes": db.list_notes(conn, alert_id),
     }
+
+
+class NoteRequest(BaseModel):
+    body: str
+    author: str | None = None
+
+
+@app.post("/api/alerts/{alert_id}/notes", status_code=201)
+def add_note(alert_id: str, req: NoteRequest):
+    conn = db.ensure_db()
+    if not db.get_alert(conn, alert_id):
+        raise HTTPException(404, "alert not found")
+    note_id = f"n_{uuid.uuid4().hex[:16]}"
+    with conn:
+        db.insert_note(conn, note_id, alert_id, req.author, req.body)
+    return {"note_id": note_id}
 
 
 @app.get("/api/eval")

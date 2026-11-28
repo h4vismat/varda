@@ -8,8 +8,10 @@ from dotenv import load_dotenv
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import uuid
+
 from chat import _fmt_args, render_sidebar_chat
-from db import alert_accounts, alert_queue, ensure_db, get_alert, get_assessments
+from db import alert_accounts, alert_queue, ensure_db, get_alert, get_assessments, insert_note, list_notes
 from llm.agent import run as run_agent
 from viz import alert_graph
 
@@ -87,6 +89,19 @@ with tab_assess:
             if a.get("report_md"):
                 with st.expander("SAR report"):
                     st.markdown(a["report_md"])
+
+    st.divider()
+    st.subheader("Analyst notes")
+    notes = list_notes(conn, alert_id)
+    for n in notes:
+        st.markdown(f"- **{n['author'] or 'analyst'}** `{n['created_at']}`: {n['body']}")
+    with st.form("add_note", clear_on_submit=True):
+        body = st.text_area("Note", placeholder="Add an analyst note…")
+        author = st.text_input("Author (optional)")
+        if st.form_submit_button("Add note") and body.strip():
+            insert_note(conn, f"n_{uuid.uuid4().hex[:16]}", alert_id, author.strip() or None, body.strip())
+            conn.commit()
+            st.rerun()
 
 st.divider()
 st.subheader("SAR report")

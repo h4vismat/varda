@@ -1,4 +1,4 @@
-import { LayoutDashboard, ListFilter, Sparkle } from 'lucide-react'
+import { Gauge, LayoutDashboard, ListFilter, Sparkle } from 'lucide-react'
 import { NavLink } from 'react-router-dom'
 
 const link =
@@ -30,6 +30,15 @@ export default function NavRail() {
         >
           <ListFilter size={18} />
           Alerts
+        </NavLink>
+        <NavLink
+          to="/evaluation"
+          className={({ isActive }) =>
+            `${link} ${isActive ? 'bg-panel-2 text-accent' : 'text-slate-500 hover:text-slate-300'}`
+          }
+        >
+          <Gauge size={18} />
+          Eval
         </NavLink>
       </div>
       <div className="mt-auto px-2 py-3 text-center text-[9px] text-slate-600 leading-tight">

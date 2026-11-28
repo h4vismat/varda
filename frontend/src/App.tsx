@@ -5,6 +5,7 @@ import { ChatProvider } from './chat/ChatContext'
 import Dashboard from './pages/Dashboard'
 import Alerts from './pages/Alerts'
 import CaseDetail from './pages/CaseDetail'
+import Evaluation from './pages/Evaluation'
 
 export default function App() {
   const { pathname } = useLocation()
@@ -20,6 +21,7 @@ export default function App() {
             <Route path="/" element={<Dashboard />} />
             <Route path="/alerts" element={<Alerts />} />
             <Route path="/alerts/:id" element={<CaseDetail />} />
+            <Route path="/evaluation" element={<Evaluation />} />
           </Routes>
         </main>
         <ChatSidebar scope={scope} />

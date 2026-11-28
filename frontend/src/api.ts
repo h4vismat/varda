@@ -82,7 +82,28 @@ export interface AlertDetail {
 }
 
 export interface EvalReport {
-  [key: string]: unknown
+  summary: {
+    alerts_total: number
+    alerts_matched: number
+    alerts_unlabeled: number
+    planted_cases_detected: number
+    planted_cases_total: number
+    control_cases_flagged: number
+    control_cases_total: number
+  }
+  per_pattern: Record<
+    string,
+    { precision: number; recall: number; tp: number; fp: number; fn: number }
+  >
+  per_case: {
+    case_id: string
+    pattern: string
+    scenario_class: string
+    movements: number
+    covered: number
+    recall: number
+    detected: boolean
+  }[]
 }
 
 export type ChatEvent =
@@ -109,6 +130,16 @@ export const getAlerts = (params: { pattern?: string; severity?: string; account
 }
 
 export const getAlert = (id: string) => get<AlertDetail>(`/api/alerts/${id}`)
+
+export const addNote = (alertId: string, body: string, author?: string) =>
+  fetch(`/api/alerts/${alertId}/notes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ body, author: author || null }),
+  }).then((r) => {
+    if (!r.ok) throw new Error(`${r.status}`)
+    return r.json() as Promise<{ note_id: string }>
+  })
 
 export const getEval = () => get<EvalReport>('/api/eval')
 
