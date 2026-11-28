@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { chat, type ChatEvent } from '../api'
 
 export interface ChatMessage {
@@ -11,6 +11,8 @@ export interface ChatMessage {
 interface ChatCtx {
   messages: ChatMessage[]
   scope: string
+  overridden: boolean
+  setScope: (id: string | null) => void
   send: (text: string) => void
   running: boolean
 }
@@ -20,7 +22,11 @@ const Ctx = createContext<ChatCtx | null>(null)
 // Per-scope history so switching pages keeps conversations.
 const store = new Map<string, ChatMessage[]>()
 
-export function ChatProvider({ scope, children }: { scope: string; children: ReactNode }) {
+export function ChatProvider({ scope: routeScope, children }: { scope: string; children: ReactNode }) {
+  const [override, setOverride] = useState<string | null>(null)
+  const scope = override ?? routeScope
+  // Route changes win: entering a case detail or leaving it resets a manual scope.
+  useEffect(() => setOverride(null), [routeScope])
   const [, bump] = useState(0)
   const [running, setRunning] = useState(false)
   const messages = store.get(scope) ?? []
@@ -54,7 +60,11 @@ export function ChatProvider({ scope, children }: { scope: string; children: Rea
     [scope],
   )
 
-  return <Ctx.Provider value={{ messages, scope, send, running }}>{children}</Ctx.Provider>
+  return (
+    <Ctx.Provider value={{ messages, scope, overridden: override !== null, setScope: setOverride, send, running }}>
+      {children}
+    </Ctx.Provider>
+  )
 }
 
 export const useChat = () => {

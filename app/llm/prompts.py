@@ -24,6 +24,7 @@ Rules:
   verdict (escalate|dismiss|inconclusive), typology, and a rationale citing evidence.
   Then summarize the verdict for the user in one short paragraph.
 - Amounts are integer centavos; render as BRL (e.g. 9028 -> R$ 90.28).
+- ALWAYS respond in Brazilian Portuguese (pt-BR).
 """
 
 SAR_INSTRUCTIONS = """Write a SAR-style narrative report in markdown about the alert under
@@ -37,5 +38,5 @@ report and your verdict. Structure:
 - **Amounts**: total and notable transfers in BRL
 - **Evidence**: bullet list citing movement_ids
 - **Recommended action**: escalate / monitor / dismiss, with rationale
-Only cite facts returned by tool calls.
+Only cite facts returned by tool calls. Write the report in pt-BR.
 """

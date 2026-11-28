@@ -15,6 +15,7 @@ export interface PatternStat {
   description: string
   typology: string | null
   alerts: number
+  n_high: number
   total_minor: number
 }
 
@@ -81,8 +82,43 @@ export interface AlertDetail {
   notes: Note[]
 }
 
+export interface AccountDetail {
+  account_id: string
+  party_id: string
+  account_type: string
+  tax_number_type: string
+  tax_number: string
+  sent_count: number
+  sent_total_minor: number
+  received_count: number
+  received_total_minor: number
+  top_counterparties: { counterparty: string; n: number; total_minor: number }[]
+  recent_movements: Movement[]
+}
+
 export interface EvalReport {
-  [key: string]: unknown
+  summary: {
+    alerts_total: number
+    alerts_matched: number
+    alerts_unlabeled: number
+    planted_cases_detected: number
+    planted_cases_total: number
+    control_cases_flagged: number
+    control_cases_total: number
+  }
+  per_pattern: Record<
+    string,
+    { precision: number; recall: number; tp: number; fp: number; fn: number }
+  >
+  per_case: {
+    case_id: string
+    pattern: string
+    scenario_class: string
+    movements: number
+    covered: number
+    recall: number
+    detected: boolean
+  }[]
 }
 
 export interface EgoNode {
@@ -125,22 +161,48 @@ async function get<T>(path: string): Promise<T> {
 
 export const getStats = () => get<Stats>('/api/stats')
 
-export const getAlerts = (params: { pattern?: string; severity?: string; account?: string }) => {
+export const getAlerts = (params: {
+  pattern?: string
+  severity?: string
+  account?: string
+  verdict?: string
+}) => {
   const q = new URLSearchParams()
   if (params.pattern) q.set('pattern', params.pattern)
   if (params.severity) q.set('severity', params.severity)
   if (params.account) q.set('account', params.account)
+  if (params.verdict) q.set('verdict', params.verdict)
   return get<Alert[]>(`/api/alerts?${q}`)
 }
 
 export const getAlert = (id: string) => get<AlertDetail>(`/api/alerts/${id}`)
 
+export const addNote = (alertId: string, body: string, author?: string) =>
+  fetch(`/api/alerts/${alertId}/notes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ body, author: author || null }),
+  }).then((r) => {
+    if (!r.ok) throw new Error(`${r.status}`)
+    return r.json() as Promise<{ note_id: string }>
+  })
+
+export const getAccount = (id: string) => get<AccountDetail>(`/api/accounts/${id}`)
+
+export const addAssessment = (alertId: string, verdict: Verdict, rationale?: string) =>
+  fetch(`/api/alerts/${alertId}/assessments`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ verdict, rationale: rationale || null }),
+  }).then((r) => {
+    if (!r.ok) throw new Error(`${r.status}`)
+    return r.json() as Promise<{ assessment_id: string }>
+  })
+
 export const getEval = () => get<EvalReport>('/api/eval')
 
 export const getEgo = (account: string, depth = 2, direction = 'both') =>
-  get<Ego>(
-    `/api/ego?account=${encodeURIComponent(account)}&depth=${depth}&direction=${direction}`,
-  )
+  get<Ego>(`/api/ego?account=${encodeURIComponent(account)}&depth=${depth}&direction=${direction}`)
 
 export async function* chat(
   messages: { role: string; content: string }[],
