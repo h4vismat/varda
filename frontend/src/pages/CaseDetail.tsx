@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import ForceGraph2D from 'react-force-graph-2d'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -39,7 +39,9 @@ function SeverityBadge({ sev }: { sev: string }) {
 export default function CaseDetail() {
   const { id } = useParams<{ id: string }>()
   const [detail, setDetail] = useState<AlertDetail | null>(null)
-  const [tab, setTab] = useState<(typeof TABS)[number]>('Rede')
+  const [searchParams] = useSearchParams()
+  const initialTab = TABS.find((t) => t.toLowerCase() === searchParams.get('tab')?.toLowerCase()) ?? 'Rede'
+  const [tab, setTab] = useState<(typeof TABS)[number]>(initialTab)
   const [sar, setSar] = useState('')
   const [sarSteps, setSarSteps] = useState<string[]>([])
   const [sarRunning, setSarRunning] = useState(false)

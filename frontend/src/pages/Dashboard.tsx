@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
+import { Network } from 'lucide-react'
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { getStats, type Stats } from '../api'
+import { getAlerts, getStats, type Stats } from '../api'
 import Money from '../components/Money'
 import { ErrorState, Skeleton } from '../components/States'
 import { fmtDate, patternTitle } from '../lib/format'
@@ -23,7 +24,21 @@ function StatCard({ label, value, sub, accent = false }: { label: string; value:
 }
 
 export default function Dashboard() {
+  const nav = useNavigate()
   const [stats, setStats] = useState<Stats | null>(null)
+  const [opening, setOpening] = useState<string | null>(null)
+
+  const openPattern = async (pattern: string) => {
+    if (opening) return
+    setOpening(pattern)
+    try {
+      const alerts = await getAlerts({ pattern })
+      if (alerts.length) nav(`/alerts/${alerts[0].alert_id}?tab=rede`)
+      else nav(`/alerts?pattern=${pattern}`)
+    } finally {
+      setOpening(null)
+    }
+  }
   const [error, setError] = useState('')
 
   const load = () => {
@@ -107,16 +122,22 @@ export default function Dashboard() {
         </h2>
         <div className="grid grid-cols-3 gap-3">
           {stats.patterns.map((p) => (
-            <Link
+            <div
               key={p.pattern}
-              to={`/alerts?pattern=${p.pattern}`}
-              className="group bg-white border border-edge rounded-xl p-4 hover:border-blue/50 hover:bg-surface transition-colors"
+              role="button"
+              tabIndex={0}
+              onClick={() => openPattern(p.pattern)}
+              onKeyDown={(e) => e.key === 'Enter' && openPattern(p.pattern)}
+              className={`group bg-white border border-edge rounded-xl p-4 hover:border-blue/50 hover:bg-surface transition-colors cursor-pointer ${opening === p.pattern ? 'opacity-60' : ''}`}
             >
               <div className="flex items-start justify-between">
                 <div className="font-semibold text-ink group-hover:text-blue transition-colors">
                   {patternTitle(p.pattern)}
                 </div>
-                <span className={`rounded-full px-2.5 py-0.5 text-sm font-bold ${(p.n_high ?? 0) > 0 ? 'bg-red text-white' : 'bg-yellow text-ink'}`}>{p.alerts}</span>
+                <div className="flex items-center gap-1.5">
+                  <Network size={14} className="text-muted opacity-0 group-hover:opacity-100 transition-opacity" />
+                  <span className={`rounded-full px-2.5 py-0.5 text-sm font-bold ${(p.n_high ?? 0) > 0 ? 'bg-red text-white' : 'bg-yellow text-ink'}`}>{p.alerts}</span>
+                </div>
               </div>
               {p.typology && (
                 <div className="text-[10px] font-mono uppercase tracking-wider text-blue mt-1">
@@ -124,10 +145,19 @@ export default function Dashboard() {
                 </div>
               )}
               <p className="text-xs text-muted mt-2 leading-relaxed">{p.description}</p>
-              <div className="text-[11px] text-muted mt-3">
-                Volume sinalizado <Money minor={p.total_minor} className="text-ink font-medium" />
+              <div className="flex items-center justify-between text-[11px] text-muted mt-3">
+                <span>
+                  Volume sinalizado <Money minor={p.total_minor} className="text-ink font-medium" />
+                </span>
+                <Link
+                  to={`/alerts?pattern=${p.pattern}`}
+                  onClick={(e) => e.stopPropagation()}
+                  className="hover:text-blue transition-colors"
+                >
+                  ver fila →
+                </Link>
               </div>
-            </Link>
+            </div>
           ))}
         </div>
       </section>
