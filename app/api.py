@@ -11,22 +11,39 @@ import queue
 import sys
 import threading
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import appdb
 import db
+from integrations import mentions, notify, socket_mode
+from integrations import settings as integ
 from llm.agent import run as run_agent
+from llm import investigate
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
-app = FastAPI(title="Varda API")
+
+@asynccontextmanager
+async def lifespan(_app):
+    conn = appdb.ensure_app_db()
+    conn.close()
+    try:
+        socket_mode.ensure_running()
+    except Exception:
+        pass  # websocket-client missing or tokens bad — HTTP hooks still work
+    yield
+
+
+app = FastAPI(title="Varda API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -212,4 +229,270 @@ def ego(account: str, depth: int = 2, direction: str = "both",
                             since=since, until=until)
     if not result["nodes"]:
         raise HTTPException(404, f"no movements for account {account}")
+    return result
+
+
+# --- investigations (persistent, agent-driven) ---
+
+class InvestigationRequest(BaseModel):
+    subject: str | None = None
+    account_ids: list[str] | None = None
+    alert_id: str | None = None
+    title: str | None = None
+
+
+@app.get("/api/investigations")
+def investigations(status: str | None = None):
+    conn = appdb.ensure_app_db()
+    try:
+        return appdb.list_investigations(conn, status=status)
+    finally:
+        conn.close()
+
+
+@app.post("/api/investigations", status_code=201)
+def create_investigation(req: InvestigationRequest):
+    if not (req.subject or req.account_ids or req.alert_id):
+        raise HTTPException(400, "subject, account_ids or alert_id is required")
+    inv_id = mentions.start_investigation(
+        subject=req.subject, account_ids=req.account_ids,
+        alert_id=req.alert_id, title=req.title, source="manual",
+        requester={"user": "console"},
+    )
+    return {"investigation_id": inv_id}
+
+
+@app.get("/api/investigations/{inv_id}")
+def investigation_detail(inv_id: str):
+    conn = appdb.ensure_app_db()
+    try:
+        inv = appdb.get_investigation(conn, inv_id)
+        if not inv:
+            raise HTTPException(404, "investigation not found")
+        return {
+            "investigation": inv,
+            "accounts": appdb.investigation_accounts(conn, inv_id),
+            "hypotheses": appdb.list_hypotheses(conn, inv_id),
+            "steps": appdb.list_steps(conn, inv_id),
+            "reports": appdb.list_reports(conn, inv_id),
+            "deliveries": appdb.list_deliveries(conn, inv_id=inv_id),
+        }
+    finally:
+        conn.close()
+
+
+@app.post("/api/investigations/{inv_id}/run")
+def rerun_investigation(inv_id: str):
+    conn = appdb.ensure_app_db()
+    inv = appdb.get_investigation(conn, inv_id)
+    if not inv:
+        conn.close()
+        raise HTTPException(404, "investigation not found")
+    if inv["status"] == "running":
+        conn.close()
+        raise HTTPException(409, "investigation is already running")
+    appdb.update_investigation(conn, inv_id, status="queued",
+                               verdict=None, summary=None, error=None)
+    conn.commit()
+    conn.close()
+    api_key = os.environ.get("OPENAI_API_KEY")
+    if not api_key:
+        raise HTTPException(503, "OPENAI_API_KEY not configured")
+    investigate.run_in_background(inv_id, api_key=api_key)
+    return {"ok": True}
+
+
+# --- reports + delivery ---
+
+@app.get("/api/reports/{report_id}")
+def get_report(report_id: str):
+    conn = appdb.ensure_app_db()
+    try:
+        report = appdb.get_report(conn, report_id)
+        if not report:
+            raise HTTPException(404, "report not found")
+        return {
+            "report": report,
+            "deliveries": appdb.list_deliveries(conn, report_id=report_id),
+        }
+    finally:
+        conn.close()
+
+
+class DeliverRequest(BaseModel):
+    channel: str  # slack | teams | gmail | simulated
+    target: str | None = None
+
+
+@app.post("/api/reports/{report_id}/deliver")
+def deliver(report_id: str, req: DeliverRequest):
+    conn = appdb.ensure_app_db()
+    try:
+        report = appdb.get_report(conn, report_id)
+        if not report:
+            raise HTTPException(404, "report not found")
+        result = notify.deliver_report(conn, report, req.channel, target=req.target)
+        if result.get("status") == "failed":
+            raise HTTPException(502, result.get("error") or "delivery failed")
+        return result
+    finally:
+        conn.close()
+
+
+@app.get("/api/deliveries")
+def deliveries(limit: int = 50):
+    conn = appdb.ensure_app_db()
+    try:
+        return appdb.list_deliveries(conn, limit=limit)
+    finally:
+        conn.close()
+
+
+# --- integration settings ---
+
+@app.get("/api/settings/integrations")
+def get_integrations():
+    conn = appdb.ensure_app_db()
+    try:
+        return {
+            "settings": integ.public_view(appdb.all_settings(conn)),
+            "runtime": socket_mode.status(),
+        }
+    finally:
+        conn.close()
+
+
+@app.put("/api/settings/integrations")
+def update_integrations(updates: dict[str, str]):
+    conn = appdb.ensure_app_db()
+    try:
+        written = integ.apply_updates(conn, updates)
+        conn.commit()
+        socket_mode.ensure_running()  # pick up token changes without restart
+        return {
+            "updated": written,
+            "settings": integ.public_view(appdb.all_settings(conn)),
+            "runtime": socket_mode.status(),
+        }
+    finally:
+        conn.close()
+
+
+class TestRequest(BaseModel):
+    channel: str
+
+
+@app.post("/api/settings/test")
+def test_integration(req: TestRequest):
+    conn = appdb.ensure_app_db()
+    try:
+        return notify.test_channel(conn, req.channel)
+    finally:
+        conn.close()
+
+
+# --- inbound hooks (slack / teams) + local simulator ---
+
+def _handle_slack_event(event: dict):
+    """Process a Slack app_mention in the background and post the ack."""
+    conn = appdb.ensure_app_db()
+    settings = appdb.all_settings(conn)
+    conn.close()
+    try:
+        result = mentions.handle_mention(
+            "slack", event.get("text") or "",
+            requester={
+                "user": event.get("user"),
+                "channel": event.get("channel"),
+                "deliver_to": {"channel": event.get("channel")},
+            },
+        )
+        notify.slack_post_message(settings, result["reply"],
+                                  channel=event.get("channel"))
+    except Exception as e:  # noqa: BLE001 - ack the failure instead of hanging
+        notify.slack_post_message(
+            settings, f"⚠️ Varda falhou ao iniciar a investigação: {e}",
+            channel=event.get("channel"))
+
+
+@app.post("/api/hooks/slack")
+async def slack_hook(request: Request):
+    """Slack Events API endpoint: URL verification + app_mention events.
+    Configure as the app's Event Subscription Request URL (needs a public URL,
+    e.g. a tunnel to :8000) — or use Socket Mode instead."""
+    body = await request.body()
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError:
+        raise HTTPException(400, "invalid JSON")
+
+    if payload.get("type") == "url_verification":
+        return {"challenge": payload.get("challenge")}
+
+    conn = appdb.ensure_app_db()
+    settings = appdb.all_settings(conn)
+    conn.close()
+    secret = settings.get("slack_signing_secret", "")
+    if secret:
+        ts = request.headers.get("x-slack-request-timestamp", "")
+        sig = request.headers.get("x-slack-signature", "")
+        if not notify.verify_slack_signature(secret, ts, body, sig):
+            raise HTTPException(401, "invalid slack signature")
+
+    # Slack retries slow/un-acked deliveries — don't process duplicates
+    if request.headers.get("x-slack-retry-num"):
+        return {"ok": True}
+
+    event = payload.get("event") or {}
+    if payload.get("type") == "event_callback" and event.get("type") == "app_mention":
+        threading.Thread(target=_handle_slack_event, args=(event,), daemon=True).start()
+    return {"ok": True}
+
+
+@app.post("/api/hooks/teams")
+async def teams_hook(request: Request):
+    """Teams outgoing webhook: posts the mention body, expects a message reply.
+    Reports are delivered later via the configured incoming webhook."""
+    body = await request.body()
+    conn = appdb.ensure_app_db()
+    settings = appdb.all_settings(conn)
+    conn.close()
+    secret = settings.get("teams_outgoing_secret", "")
+    if secret:
+        auth = request.headers.get("authorization", "")
+        if not notify.verify_teams_hmac(secret, body, auth):
+            raise HTTPException(401, "invalid teams hmac")
+
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError:
+        raise HTTPException(400, "invalid JSON")
+
+    text = payload.get("text") or ""
+    result = mentions.handle_mention(
+        "teams", text,
+        requester={
+            "user": (payload.get("from") or {}).get("name"),
+            "channel": (payload.get("channelData") or {}).get("channel", {}).get("id"),
+            "deliver_to": {"webhook": None},  # falls back to teams_incoming_webhook
+        },
+    )
+    return {"type": "message", "text": result["reply"]}
+
+
+class SimulateRequest(BaseModel):
+    text: str
+    channel: str = "slack"  # slack | teams | simulated
+    user: str | None = None
+
+
+@app.post("/api/simulate/mention", status_code=201)
+def simulate_mention(req: SimulateRequest):
+    """Local simulation of an inbound @Varda mention — runs the exact same
+    pipeline as a real Slack/Teams mention without any credentials."""
+    source = req.channel if req.channel in ("slack", "teams") else "simulated"
+    result = mentions.handle_mention(
+        source, f"@Varda {req.text}",
+        requester={"user": req.user or "console-sim",
+                   "channel": "#simulado", "deliver_to": {}})
     return result

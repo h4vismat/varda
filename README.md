@@ -14,6 +14,46 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 For LLM investigation features, put `OPENAI_API_KEY` in `.env` at the repo root (see `.env.example`) or export it. For the React console (`--react`), you also need Node.js.
 
+## Agentic features
+
+Beyond alert triage, Varda runs **persistent investigations**: the agent proposes
+hypotheses about accounts and money movements (mule accounts, smurfing, layering
+chains, plus benign lookalikes like payroll/retail), tests them against the data,
+marks each supported or refuted, and finishes with a verdict and a markdown report.
+Every step is stored in `data/varda_app.db` — a separate database from `varda.db`,
+so re-ingesting the dataset never wipes investigations, reports, or integration
+credentials.
+
+- **React console**: `/investigations` lists and starts investigations;
+  `/investigations/<id>` shows hypotheses, the step timeline, the report, and
+  deliveries. `/settings` configures the integrations.
+- **API**: `POST /api/investigations` `{subject?, account_ids?, alert_id?}` starts
+  one in the background; `GET /api/investigations/<id>` returns status, hypotheses,
+  steps and reports; `POST /api/reports/<id>/deliver` sends a report to
+  `slack|teams|gmail|simulated`.
+
+### Slack / Teams / Gmail
+
+Configured from the **Settings** screen (stored in `varda_app.db`, secrets masked
+in the API):
+
+- **Slack** — either Socket Mode (`slack_app_token`, works from localhost, no
+  public URL needed; listener starts automatically when enabled) or the HTTP
+  Events endpoint `POST /api/hooks/slack` (URL verification + `app_mention`,
+  signature-checked with `slack_signing_secret`). Replies/reports go through
+  `chat.postMessage` with `slack_bot_token`.
+- **Teams** — point an outgoing webhook at `POST /api/hooks/teams` (HMAC-checked
+  with `teams_outgoing_secret`); reports are posted back through the channel's
+  incoming webhook (`teams_incoming_webhook`).
+- **Gmail** — reports sent via Gmail SMTP (`gmail_user` + `gmail_app_password`).
+
+Mentioning `@Varda investigue a conta a_…` on Slack/Teams creates an
+investigation, acknowledges immediately, and posts the report back to the
+originating channel when it completes (`auto_deliver`). Use the **Simular menção**
+box in Settings (or `POST /api/simulate/mention`) to run the exact same pipeline
+locally without any credentials; deliveries then land in the simulated log shown
+in Settings → Entregas recentes.
+
 ## Run the demo
 
 From the repository root:

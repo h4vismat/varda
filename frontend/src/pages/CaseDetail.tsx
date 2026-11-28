@@ -586,7 +586,9 @@ export default function CaseDetail() {
               />
               <Tooltip
                 contentStyle={{ background: '#FFFFFF', border: '1px solid #E5E5E5', borderRadius: 8, fontSize: 12 }}
-                formatter={(v: number, name: string) => (name === 'amount' ? brl(v * 100) : fmtDateTime(new Date(v).toISOString()))}
+                formatter={(v, name) =>
+                  name === 'amount' ? brl(Number(v) * 100) : fmtDateTime(new Date(Number(v)).toISOString())
+                }
                 labelFormatter={() => ''}
               />
               <Scatter data={timeline} fill="#2563EB" />

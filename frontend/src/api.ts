@@ -153,6 +153,86 @@ export type ChatEvent =
   | { type: 'error'; text: string }
   | { type: 'done' }
 
+// --- investigations ---
+
+export type InvStatus = 'queued' | 'running' | 'completed' | 'failed'
+export type HypStatus = 'proposed' | 'supported' | 'refuted' | 'inconclusive'
+export type Channel = 'slack' | 'teams' | 'gmail' | 'simulated'
+
+export interface Investigation {
+  investigation_id: string
+  title: string
+  subject: string | null
+  status: InvStatus
+  trigger_source: 'manual' | 'slack' | 'teams' | 'api' | 'simulated'
+  requester: Record<string, unknown> | null
+  alert_id: string | null
+  verdict: Verdict | null
+  summary: string | null
+  error: string | null
+  created_at: string
+  updated_at: string
+  accounts?: string[]
+}
+
+export interface Hypothesis {
+  hypothesis_id: string
+  seq: number
+  statement: string
+  status: HypStatus
+  evidence: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface InvStep {
+  step_id: string
+  seq: number
+  kind: 'tool_call' | 'tool_result' | 'hypothesis' | 'verdict' | 'note' | 'error' | string
+  name: string | null
+  payload: string | null
+  created_at: string
+}
+
+export interface Report {
+  report_id: string
+  investigation_id: string
+  kind: 'summary' | 'sar'
+  body_md: string
+  created_at: string
+}
+
+export interface Delivery {
+  delivery_id: string
+  report_id: string | null
+  investigation_id: string | null
+  channel: Channel
+  target: string | null
+  status: 'sent' | 'simulated' | 'failed'
+  detail: string | null
+  created_at: string
+}
+
+export interface InvestigationDetail {
+  investigation: Investigation
+  accounts: string[]
+  hypotheses: Hypothesis[]
+  steps: InvStep[]
+  reports: Report[]
+  deliveries: Delivery[]
+}
+
+export interface SettingView {
+  set: boolean
+  secret: boolean
+  value: string
+}
+
+export interface IntegrationSettings {
+  settings: Record<string, SettingView>
+  runtime: { socket_mode_running: boolean }
+}
+
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(path)
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
@@ -200,6 +280,66 @@ export const addAssessment = (alertId: string, verdict: Verdict, rationale?: str
   })
 
 export const getEval = () => get<EvalReport>('/api/eval')
+
+async function post<T>(path: string, body: unknown, method = 'POST'): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
+  return res.json()
+}
+
+// --- investigations ---
+
+export const getInvestigations = (status?: string) =>
+  get<Investigation[]>(`/api/investigations${status ? `?status=${status}` : ''}`)
+
+export const getInvestigation = (id: string) =>
+  get<InvestigationDetail>(`/api/investigations/${id}`)
+
+export const createInvestigation = (body: {
+  subject?: string
+  account_ids?: string[]
+  alert_id?: string
+  title?: string
+}) => post<{ investigation_id: string }>('/api/investigations', body)
+
+export const rerunInvestigation = (id: string) =>
+  post<{ ok: boolean }>(`/api/investigations/${id}/run`, {})
+
+export const deliverReport = (reportId: string, channel: Channel, target?: string) =>
+  post<{ status: string } & Record<string, unknown>>(`/api/reports/${reportId}/deliver`, {
+    channel,
+    target: target ?? null,
+  })
+
+export const getDeliveries = (limit = 50) => get<Delivery[]>(`/api/deliveries?limit=${limit}`)
+
+// --- integrations ---
+
+export const getIntegrationSettings = () =>
+  get<IntegrationSettings>('/api/settings/integrations')
+
+export const updateIntegrationSettings = (updates: Record<string, string>) =>
+  post<{ updated: string[]; settings: IntegrationSettings['settings'] }>(
+    '/api/settings/integrations',
+    updates,
+    'PUT',
+  )
+
+export const testIntegration = (channel: Channel) =>
+  post<{ status: string; error?: string } & Record<string, unknown>>('/api/settings/test', {
+    channel,
+  })
+
+export const simulateMention = (text: string, channel = 'slack', user?: string) =>
+  post<{ reply: string; investigation_id: string }>('/api/simulate/mention', {
+    text,
+    channel,
+    user: user ?? null,
+  })
 
 export const getEgo = (account: string, depth = 2, direction = 'both') =>
   get<Ego>(`/api/ego?account=${encodeURIComponent(account)}&depth=${depth}&direction=${direction}`)

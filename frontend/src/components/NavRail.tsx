@@ -1,4 +1,4 @@
-import { Gauge, LayoutDashboard, ListFilter, Network } from 'lucide-react'
+import { Gauge, LayoutDashboard, ListFilter, Network, Radar, Settings } from 'lucide-react'
 import { NavLink } from 'react-router-dom'
 import Mascot from './Mascot'
 
@@ -33,6 +33,15 @@ export default function NavRail() {
           Alertas
         </NavLink>
         <NavLink
+          to="/investigations"
+          className={({ isActive }) =>
+            `${link} ${isActive ? 'text-ink font-medium shadow-[inset_3px_0_0_#2563EB]' : 'text-muted hover:text-ink'}`
+          }
+        >
+          <Radar size={18} />
+          Invest.
+        </NavLink>
+        <NavLink
           to="/evaluation"
           className={({ isActive }) =>
             `${link} ${isActive ? 'text-ink font-medium shadow-[inset_3px_0_0_#2563EB]' : 'text-muted hover:text-ink'}`
@@ -49,6 +58,15 @@ export default function NavRail() {
         >
           <Network size={18} />
           Explorar
+        </NavLink>
+        <NavLink
+          to="/settings"
+          className={({ isActive }) =>
+            `${link} ${isActive ? 'text-ink font-medium shadow-[inset_3px_0_0_#2563EB]' : 'text-muted hover:text-ink'}`
+          }
+        >
+          <Settings size={18} />
+          Config.
         </NavLink>
       </div>
       <div className="mt-auto px-2 py-3 text-center text-[9px] text-muted leading-tight">
