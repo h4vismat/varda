@@ -85,6 +85,31 @@ export interface EvalReport {
   [key: string]: unknown
 }
 
+export interface EgoNode {
+  account_id: string
+  account_type: string
+  party_id: string
+  depth: number
+  in_minor: number
+  out_minor: number
+  in_alert: boolean
+}
+
+export interface EgoEdge {
+  src: string
+  dst: string
+  n_movements: number
+  total_minor: number
+  first_at: string
+  last_at: string
+}
+
+export interface Ego {
+  center: string
+  nodes: EgoNode[]
+  edges: EgoEdge[]
+}
+
 export type ChatEvent =
   | { type: 'tool_call'; name: string; args: Record<string, unknown> }
   | { type: 'tool_result'; name: string; args: Record<string, unknown>; result: string }
@@ -111,6 +136,11 @@ export const getAlerts = (params: { pattern?: string; severity?: string; account
 export const getAlert = (id: string) => get<AlertDetail>(`/api/alerts/${id}`)
 
 export const getEval = () => get<EvalReport>('/api/eval')
+
+export const getEgo = (account: string, depth = 2, direction = 'both') =>
+  get<Ego>(
+    `/api/ego?account=${encodeURIComponent(account)}&depth=${depth}&direction=${direction}`,
+  )
 
 export async function* chat(
   messages: { role: string; content: string }[],
