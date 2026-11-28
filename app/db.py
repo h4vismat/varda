@@ -20,13 +20,13 @@ def dicts(cursor: sqlite3.Cursor) -> list[dict]:
 
 
 PATTERN_DESCRIPTIONS = {
-    "fan_in": "Many senders converging on one account in a short window — classic money-mule collection.",
-    "fan_out": "One account dispersing to many receivers in a short window — distribution/smurfing.",
-    "circular_flow": "Funds looping through a chain of accounts back to the origin — layering to obscure source.",
-    "rapid_pass_through": "Money in and out of an account within minutes, retaining almost nothing.",
-    "scatter_gather": "Funds scattered across intermediaries then re-gathered — breaks the audit trail.",
-    "multi_hop_chain": "Value relayed through a chain of accounts, each hop forwarding most of it.",
-    "self_transfer": "Movements between accounts owned by the same party — ambiguous internal transfers.",
+    "fan_in": "Muitos remetentes convergindo para uma conta numa janela curta — coleta típica de conta-mula.",
+    "fan_out": "Uma conta dispersando para muitos recebedores numa janela curta — distribuição/smurfing.",
+    "circular_flow": "Fundos circulando por uma cadeia de contas de volta à origem — layering para ocultar a fonte.",
+    "rapid_pass_through": "Dinheiro entrando e saindo da conta em minutos, retendo quase nada.",
+    "scatter_gather": "Fundos espalhados por intermediários e depois reagrupados — quebra a trilha de auditoria.",
+    "multi_hop_chain": "Valor retransmitido por uma cadeia de contas, cada salto repassando a maior parte.",
+    "self_transfer": "Movimentações entre contas do mesmo titular — transferências internas ambíguas.",
 }
 
 
