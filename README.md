@@ -90,22 +90,28 @@ in Settings → Entregas recentes.
 
 ## Datasets — CSV import
 
-The app works on whichever dataset is **active**. Upload CSVs at `/datasets`
-(or `POST /api/datasets/import`, multipart); the importer validates the
-contract, derives missing entities, builds a queryable SQLite DB, and runs the
-pattern detectors so alerts are generated automatically.
+The app works on whichever dataset is **active**. Upload a single CSV at
+`/datasets` (or `POST /api/datasets/import`, multipart field `movements`); the
+importer validates the contract, derives the rest, builds a queryable SQLite
+DB, and runs the pattern detectors so alerts are generated automatically.
 
-Contract (extra columns are ignored):
+Contract — one file, `movements.csv` (extra columns are ignored):
 
-| file | required? | columns |
-|---|---|---|
-| `movements.csv` | **yes** | `movement_id, source_account_id, destination_account_id, amount_minor, currency, settled_at` |
-| `accounts.csv` | no | `account_id, party_id, account_type` |
-| `parties.csv` | no | `party_id, tax_number_type, tax_number` |
+| columns |
+|---|
+| `movement_id, source_account_id, destination_account_id, amount_minor, currency, settled_at` |
 
-A bare `movements.csv` is a complete dataset — every unseen endpoint gets a
-synthesized account and party. `amount_minor` must be a positive integer and
-`settled_at` ISO 8601. Validation errors are reported per row.
+That's the whole required surface — every endpoint gets a synthesized account
+and party. `amount_minor` must be a positive integer and `settled_at` ISO 8601.
+Validation errors are reported per row.
+
+Optional **enrichment columns** on the same rows are folded into real
+accounts/parties instead of synthesized ones: `source_party_id` /
+`destination_party_id`, `source_account_type` / `destination_account_type`,
+`source_party_tax_number_type`, `source_party_tax_number`, and
+`destination_party_tax_number_type`, `destination_party_tax_number`. A
+denormalized transactions export joined with customer data fulfills the whole
+contract in one file.
 
 `GET /api/datasets` lists registered datasets; `POST /api/datasets/<name>/activate`
 switches (recurring schedules are disabled on switch — their entity ids belong
@@ -114,15 +120,15 @@ Datasets live under `data/datasets/<name>/` (source CSVs + built `varda.db`).
 
 ### SQL sources
 
-Instead of files, a dataset can come from live queries — `postgres://`,
+Instead of a file, a dataset can come from a live query — `postgres://`,
 `mysql://`/`mariadb://`, or `sqlite:///path.db` DSNs (`psycopg` + `pymysql`,
 both lazy-imported). `POST /api/datasets/import-sql` accepts
-`{name, dsn, queries: {movements, accounts?, parties?}}`; each query must
-return the contract columns (rename with `AS`). The movements query is the
-only required one — the same derivation rules apply.
+`{name, dsn, query}`; the query must return the movements columns (rename
+with `AS`) and may include the same enrichment columns — one denormalized
+query fulfills the whole contract.
 
-Queries and the DSN are stored with the dataset (the DSN is masked in API
-responses), so `POST /api/datasets/<name>/refresh` re-runs them and rebuilds
+The query and DSN are stored with the dataset (the DSN is masked in API
+responses), so `POST /api/datasets/<name>/refresh` re-runs it and rebuilds
 in place — new source rows become new accounts/movements/alerts without
 re-importing. `POST /api/datasets/test-connection` validates a DSN before
 import. Result sets are capped at 500k rows — refine large queries with

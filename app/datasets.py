@@ -1,22 +1,23 @@
-"""Dataset import — upload CSVs obeying the contract, build a varda.db,
-run the detectors, register + activate.
+"""Dataset import — a single CSV or a single SQL query fulfilling the
+contract, built into a queryable varda.db with detector-generated alerts.
 
-Contract (canonical column sets; extra columns are ignored):
+Contract — movements.csv / movements query (extra columns are ignored):
 
-  movements.csv  (required)
-    movement_id, source_account_id, destination_account_id,
-    amount_minor (int > 0), currency, settled_at (ISO 8601)
+  movement_id, source_account_id, destination_account_id,
+  amount_minor (int > 0), currency, settled_at (ISO 8601)
 
-  accounts.csv   (optional)
-    account_id, party_id, account_type
+Optional enrichment columns turn derived entities into real ones:
 
-  parties.csv    (optional)
-    party_id, tax_number_type, tax_number
+  source_party_id, destination_party_id,
+  source_account_type, destination_account_type,
+  source_party_tax_number_type, source_party_tax_number,
+  destination_party_tax_number_type, destination_party_tax_number
 
-Derivation rules: movement endpoints absent from accounts.csv get a
-synthesized account (one derived party per account); party_ids referenced
-by accounts but absent from parties.csv get an empty-tax-number party. So
-a bare movements.csv is a complete, valid dataset.
+Derivation rules: every endpoint becomes an account (enrichment
+party_id/account_type when present, else one derived party per account);
+party_ids referenced by enrichment get a party row (tax data when
+present, else empty). A bare movements source is a complete, valid
+dataset — and an enriched one is a faithful one.
 
 Usage: python -m app.datasets  (prints the contract)
 """
@@ -51,8 +52,17 @@ REQUIRED = {
     "accounts": ["account_id", "party_id", "account_type"],
     "parties": ["party_id", "tax_number_type", "tax_number"],
 }
-ID_COL = {"movements": "movement_id", "accounts": "account_id", "parties": "party_id"}
 ISO_HINT = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]")
+
+# Optional enrichment columns on a movements row — a single denormalized
+# query/CSV can carry the whole contract. Each side may declare the account's
+# owner (party_id), account_type, and the party's tax data.
+ENRICH_SIDES = ("source", "destination")
+
+
+def _enrich_cols(side: str) -> tuple[str, str, str, str]:
+    return (f"{side}_party_id", f"{side}_account_type",
+            f"{side}_party_tax_number_type", f"{side}_party_tax_number")
 
 
 def slugify(name: str) -> str:
@@ -113,49 +123,76 @@ def _validate_movements(rows: list[dict], errors: list[str]) -> list[dict]:
     return out
 
 
-def _validate_id_table(table: str, rows: list[dict],
-                       errors: list[str]) -> list[dict]:
-    seen, out = set(), []
-    pk = ID_COL[table]
-    for i, r in enumerate(rows, start=2):
-        row = {c: (r.get(c) or "").strip() for c in REQUIRED[table]}
-        if not row[pk]:
-            _err(errors, f"{table}:{i}: {pk} vazio")
-        if row[pk] in seen:
-            _err(errors, f"{table}:{i}: {pk} duplicado {row[pk]!r}")
-        seen.add(row[pk])
-        out.append(row)
-    return out
+def _extract_enrichment(rows: list[dict]) -> tuple[dict, dict]:
+    """Pull optional per-side enrichment out of raw movement rows (before the
+    contract columns are isolated). First non-empty value wins per field.
+
+    Returns (acc_enrich, party_enrich):
+      acc_enrich[account_id]   -> {"party_id", "account_type"}
+      party_enrich[party_id]   -> {"tax_number_type", "tax_number"}
+    """
+    acc: dict[str, dict] = {}
+    party: dict[str, dict] = {}
+    for r in rows:
+        for side in ENRICH_SIDES:
+            aid = (r.get(f"{side}_account_id") or "").strip()
+            pid_c, atype_c, ptt_c, ptn_c = _enrich_cols(side)
+            pid = (r.get(pid_c) or "").strip()
+            if aid:
+                e = acc.setdefault(aid, {"party_id": "", "account_type": ""})
+                if pid and not e["party_id"]:
+                    e["party_id"] = pid
+                at = (r.get(atype_c) or "").strip()
+                if at and not e["account_type"]:
+                    e["account_type"] = at
+            if pid:
+                pe = party.setdefault(pid, {"tax_number_type": "", "tax_number": ""})
+                tt = (r.get(ptt_c) or "").strip()
+                tn = (r.get(ptn_c) or "").strip()
+                if tt and not pe["tax_number_type"]:
+                    pe["tax_number_type"] = tt
+                if tn and not pe["tax_number"]:
+                    pe["tax_number"] = tn
+    return acc, party
 
 
-def _derive(movements: list[dict], accounts: list[dict],
-            parties: list[dict]) -> tuple[list[dict], list[dict]]:
-    """Fill in accounts/parties so a movements-only upload is a valid graph:
-    one derived party per derived account; stub parties for referenced
-    party_ids not declared in parties.csv."""
+def _derive(movements: list[dict], accounts: list[dict], parties: list[dict],
+            acc_enrich: dict | None = None,
+            party_enrich: dict | None = None) -> tuple[list[dict], list[dict]]:
+    """Fill in accounts/parties so a movements-only upload is a valid graph.
+    Enrichment columns (single-query contract) provide real party_id,
+    account_type and tax data for derived rows; provided accounts/parties
+    always take precedence."""
+    acc_enrich = acc_enrich or {}
+    party_enrich = party_enrich or {}
     have_acc = {a["account_id"] for a in accounts}
     have_party = {p["party_id"] for p in parties}
     out_acc, out_party = list(accounts), list(parties)
 
-    def ensure_party(pid: str, tax_type="", tax_number="") -> None:
+    def ensure_party(pid: str) -> None:
         if pid not in have_party:
             have_party.add(pid)
-            out_party.append({"party_id": pid, "tax_number_type": tax_type,
-                              "tax_number": tax_number})
+            pe = party_enrich.get(pid, {})
+            out_party.append({"party_id": pid,
+                              "tax_number_type": pe.get("tax_number_type", ""),
+                              "tax_number": pe.get("tax_number", "")})
 
     for a in accounts:
         if not a["party_id"]:
-            a["party_id"] = f"p_{hashlib.sha1(a['account_id'].encode()).hexdigest()[:16]}"
+            a["party_id"] = acc_enrich.get(a["account_id"], {}).get("party_id") \
+                or f"p_{hashlib.sha1(a['account_id'].encode()).hexdigest()[:16]}"
         ensure_party(a["party_id"])
 
     for m in movements:
         for acc_id in (m["source_account_id"], m["destination_account_id"]):
             if acc_id and acc_id not in have_acc:
                 have_acc.add(acc_id)
-                pid = f"p_{hashlib.sha1(acc_id.encode()).hexdigest()[:16]}"
+                e = acc_enrich.get(acc_id, {})
+                pid = e.get("party_id") \
+                    or f"p_{hashlib.sha1(acc_id.encode()).hexdigest()[:16]}"
                 ensure_party(pid)
                 out_acc.append({"account_id": acc_id, "party_id": pid,
-                                "account_type": "unknown"})
+                                "account_type": e.get("account_type") or "unknown"})
     return out_acc, out_party
 
 
@@ -192,17 +229,6 @@ def _register(conn, name: str, path: Path, source: dict, counts: dict) -> None:
          counts["n_accounts"], counts["n_movements"], counts["n_alerts"]))
 
 
-def _validate_all(raw: dict[str, list[dict]], errors: list[str]) -> tuple[
-        list[dict], list[dict], list[dict]]:
-    if not raw["movements"]:
-        errors.append("movements é obrigatório (linhas ou query vazia)")
-        return [], [], []
-    movements = _validate_movements(raw["movements"], errors)
-    accounts = _validate_id_table("accounts", raw["accounts"], errors)
-    parties = _validate_id_table("parties", raw["parties"], errors)
-    return movements, accounts, parties
-
-
 def _materialize(conn, slug: str, movements: list[dict], accounts: list[dict],
                  parties: list[dict], source: dict) -> dict:
     """Write normalized CSVs, build the queryable DB, run detectors, register
@@ -232,31 +258,34 @@ def _materialize(conn, slug: str, movements: list[dict], accounts: list[dict],
             **counts}
 
 
-def import_dataset(name: str, files: dict[str, bytes | None]) -> dict:
-    """Validate CSV uploads, build a queryable DB + alerts, register it and
-    activate it (disabling schedules bound to the previous dataset)."""
+def _derive_and_source(kind: str, name: str, raw_movements: list[dict],
+                       movements: list[dict], extra: dict) -> tuple[
+        list[dict], list[dict], dict]:
+    acc_en, party_en = _extract_enrichment(raw_movements)
+    accounts, parties = _derive(movements, [], [], acc_en, party_en)
+    source = {"kind": kind, "name": name,
+              "derived_accounts": sum(1 for a in accounts
+                                      if a["account_type"] == "unknown"),
+              "enriched_accounts": sum(1 for a in accounts
+                                       if a["account_type"] not in ("", "unknown")),
+              **extra}
+    return accounts, parties, source
+
+
+def import_dataset(name: str, movements_csv: bytes | None) -> dict:
+    """Validate a movements CSV, build a queryable DB + alerts, register it
+    and activate it (disabling schedules bound to the previous dataset)."""
     slug = slugify(name)
     errors: list[str] = []
-    if not files.get("movements"):
-        errors.append("movements.csv é obrigatório")
-
-    raw = {}
-    for table in ("movements", "accounts", "parties"):
-        blob = files.get(table)
-        raw[table] = (_read_csv(blob, table, errors)
-                      if blob else [])
+    if not movements_csv:
+        raise ValueError(["movements.csv é obrigatório"])
+    raw = _read_csv(movements_csv, "movements", errors)
+    movements = _validate_movements(raw, errors)
     if errors:
         raise ValueError(errors)
 
-    movements, accounts, parties = _validate_all(raw, errors)
-    if errors:
-        raise ValueError(errors)
-    accounts, parties = _derive(movements, accounts, parties)
-
-    source = {"kind": "csv", "name": name,
-              "files": {t: bool(files.get(t)) for t in REQUIRED},
-              "derived_accounts": sum(1 for a in accounts
-                                      if a["account_type"] == "unknown")}
+    accounts, parties, source = _derive_and_source(
+        "csv", name, raw, movements, {})
     conn = appdb.ensure_app_db()
     try:
         return _materialize(conn, slug, movements, accounts, parties, source)
@@ -342,45 +371,35 @@ def mask_dsn(dsn: str) -> str:
         return "••••"
 
 
-def _validate_sql_rows(table: str, rows: list[dict], errors: list[str]) -> None:
-    if rows:
-        missing = [c for c in REQUIRED[table] if c not in rows[0]]
-        if missing:
-            errors.append(f"query {table}: colunas ausentes no resultado: "
-                          f"{', '.join(missing)}")
-
-
-def _ingest_sql(name: str, dsn: str, queries: dict[str, str | None],
-                registry_row=None) -> dict:
-    """Shared by import_sql_dataset and refresh_dataset: run the queries,
-    validate, rebuild. registry_row=None creates a new dataset; otherwise
-    refreshes in place."""
+def _ingest_sql(name: str, dsn: str, query: str, registry_row=None) -> dict:
+    """Shared by import_sql_dataset and refresh_dataset: run the movements
+    query, validate, rebuild. registry_row=None creates a new dataset;
+    otherwise refreshes in place."""
     slug = slugify(name)
     errors: list[str] = []
-    raw: dict[str, list[dict]] = {"movements": [], "accounts": [], "parties": []}
-    for table in ("movements", "accounts", "parties"):
-        sql = (queries.get(table) or "").strip()
-        if not sql:
-            continue
-        try:
-            raw[table] = _fetch_query(dsn, sql)
-        except ValueError as e:
-            errors += e.args[0] if e.args else [str(e)]
-        except Exception as e:  # noqa: BLE001 — driver errors surfaced verbatim
-            errors.append(f"query {table}: {e}")
-    for table in ("movements", "accounts", "parties"):
-        _validate_sql_rows(table, raw[table], errors)
+    raw: list[dict] = []
+    try:
+        raw = _fetch_query(dsn, query)
+    except ValueError as e:
+        errors += e.args[0] if e.args else [str(e)]
+    except Exception as e:  # noqa: BLE001 — driver errors surfaced verbatim
+        errors.append(f"query movements: {e}")
+    if not errors:
+        if not raw:
+            errors.append("a query movements não retornou linhas")
+        elif any(c not in raw[0] for c in REQUIRED["movements"]):
+            missing = [c for c in REQUIRED["movements"] if c not in raw[0]]
+            errors.append(f"query movements: colunas ausentes no resultado: "
+                          f"{', '.join(missing)}")
     if errors:
         raise ValueError(errors)
 
-    movements, accounts, parties = _validate_all(raw, errors)
+    movements = _validate_movements(raw, errors)
     if errors:
         raise ValueError(errors)
-    accounts, parties = _derive(movements, accounts, parties)
 
-    source = {"kind": "sql", "name": name, "dsn": dsn, "queries": queries,
-              "derived_accounts": sum(1 for a in accounts
-                                      if a["account_type"] == "unknown")}
+    accounts, parties, source = _derive_and_source(
+        "sql", name, raw, movements, {"dsn": dsn, "query": query})
     conn = appdb.ensure_app_db()
     try:
         if registry_row is None:
@@ -411,16 +430,16 @@ def _ingest_sql(name: str, dsn: str, queries: dict[str, str | None],
         conn.close()
 
 
-def import_sql_dataset(name: str, dsn: str, queries: dict[str, str | None]) -> dict:
-    """Create a dataset from SQL queries fulfilling the contract:
-    'movements' is required, 'accounts'/'parties' optional."""
-    if not (queries.get("movements") or "").strip():
-        raise ValueError(["a query 'movements' é obrigatória"])
-    return _ingest_sql(name, dsn, queries)
+def import_sql_dataset(name: str, dsn: str, query: str) -> dict:
+    """Create a dataset from a single movements query fulfilling the
+    contract (enrichment columns optional)."""
+    if not (query or "").strip():
+        raise ValueError(["a query movements é obrigatória"])
+    return _ingest_sql(name, dsn, query.strip())
 
 
 def refresh_dataset(name: str) -> dict:
-    """Re-run the stored SQL queries and rebuild the dataset in place."""
+    """Re-run the stored SQL query and rebuild the dataset in place."""
     slug = slugify(name)
     conn = appdb.ensure_app_db()
     try:
@@ -433,8 +452,8 @@ def refresh_dataset(name: str) -> dict:
     if source.get("kind") != "sql":
         raise ValueError([f"dataset '{slug}' não veio de fonte SQL — "
                           "importe novamente para atualizar"])
-    return _ingest_sql(slug, source["dsn"], source.get("queries") or {},
-                       registry_row=row)
+    query = source.get("query") or (source.get("queries") or {}).get("movements")
+    return _ingest_sql(slug, source["dsn"], query, registry_row=row)
 
 
 def test_connection(dsn: str) -> dict:
