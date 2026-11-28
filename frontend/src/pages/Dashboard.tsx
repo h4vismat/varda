@@ -55,37 +55,6 @@ export default function Dashboard() {
         <StatCard label="Alertas abertos" value={String(stats.alerts)} sub="em todos os padrões" />
       </section>
 
-      <section>
-        <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400 mb-3">
-          Padrões de fraude monitorados
-        </h2>
-        <div className="grid grid-cols-3 gap-3">
-          {stats.patterns.map((p) => (
-            <Link
-              key={p.pattern}
-              to={`/alerts?pattern=${p.pattern}`}
-              className="group bg-panel border border-edge rounded-xl p-4 hover:border-accent/50 hover:bg-panel-2 transition-colors"
-            >
-              <div className="flex items-start justify-between">
-                <div className="font-semibold text-slate-100 group-hover:text-accent transition-colors">
-                  {patternTitle(p.pattern)}
-                </div>
-                <div className="text-xl font-bold text-accent">{p.alerts}</div>
-              </div>
-              {p.typology && (
-                <div className="text-[10px] font-mono uppercase tracking-wider text-teal mt-1">
-                  {p.typology}
-                </div>
-              )}
-              <p className="text-xs text-slate-500 mt-2 leading-relaxed">{p.description}</p>
-              <div className="text-[11px] text-slate-400 mt-3">
-                Volume sinalizado <span className="text-slate-200 font-medium">{brl(p.total_minor)}</span>
-              </div>
-            </Link>
-          ))}
-        </div>
-      </section>
-
       <section className="grid grid-cols-2 gap-3">
         <div className="bg-panel border border-edge rounded-xl p-4">
           <h3 className="text-sm font-semibold text-slate-300 mb-3">Alertas por severidade</h3>
@@ -130,6 +99,38 @@ export default function Dashboard() {
           </ResponsiveContainer>
         </div>
       </section>
-    </div>
+
+      <section>
+        <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400 mb-3">
+          Padrões de fraude monitorados
+        </h2>
+        <div className="grid grid-cols-3 gap-3">
+          {stats.patterns.map((p) => (
+            <Link
+              key={p.pattern}
+              to={`/alerts?pattern=${p.pattern}`}
+              className="group bg-panel border border-edge rounded-xl p-4 hover:border-accent/50 hover:bg-panel-2 transition-colors"
+            >
+              <div className="flex items-start justify-between">
+                <div className="font-semibold text-slate-100 group-hover:text-accent transition-colors">
+                  {patternTitle(p.pattern)}
+                </div>
+                <div className="text-xl font-bold text-accent">{p.alerts}</div>
+              </div>
+              {p.typology && (
+                <div className="text-[10px] font-mono uppercase tracking-wider text-teal mt-1">
+                  {p.typology}
+                </div>
+              )}
+              <p className="text-xs text-slate-500 mt-2 leading-relaxed">{p.description}</p>
+              <div className="text-[11px] text-slate-400 mt-3">
+                Volume sinalizado <span className="text-slate-200 font-medium">{brl(p.total_minor)}</span>
+              </div>
+            </Link>
+          ))}
+        </div>
+      </section>
+
+          </div>
   )
 }
