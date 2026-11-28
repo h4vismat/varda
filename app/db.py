@@ -32,14 +32,19 @@ def insert_alert(
     score: float,
     summary: str,
     movement_ids: list[str],
+    typology: str | None = None,
+    n_accounts: int = 0,
+    total_amount_minor: int = 0,
 ) -> None:
     conn.execute(
         """INSERT INTO alerts
-           (alert_id, pattern, severity, primary_account_id,
-            window_start, window_end, score, summary)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-        (alert_id, pattern, severity, primary_account_id,
-         window_start, window_end, score, summary),
+           (alert_id, pattern, severity, typology, primary_account_id,
+            window_start, window_end, score, n_movements, n_accounts,
+            total_amount_minor, summary)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (alert_id, pattern, severity, typology, primary_account_id,
+         window_start, window_end, score, len(movement_ids), n_accounts,
+         total_amount_minor, summary),
     )
     conn.executemany(
         "INSERT INTO alert_movements (alert_id, movement_id) VALUES (?, ?)",
@@ -76,6 +81,93 @@ def list_alerts(
         params.append(severity)
     sql += " ORDER BY score DESC"
     return dicts(conn.execute(sql, params))
+
+
+def alert_queue(
+    conn: sqlite3.Connection,
+    pattern: str | None = None,
+    severity: str | None = None,
+) -> list[dict]:
+    """Alerts joined with their latest assessment verdict (if any)."""
+    sql = """
+        SELECT a.*, s.verdict AS latest_verdict, s.created_at AS assessed_at
+        FROM alerts a
+        LEFT JOIN (
+            SELECT alert_id, verdict, created_at,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY alert_id ORDER BY created_at DESC, rowid DESC
+                   ) AS rn
+            FROM assessments
+        ) s ON s.alert_id = a.alert_id AND s.rn = 1
+        WHERE 1=1
+    """
+    params: list = []
+    if pattern:
+        sql += " AND a.pattern = ?"
+        params.append(pattern)
+    if severity:
+        sql += " AND a.severity = ?"
+        params.append(severity)
+    sql += " ORDER BY a.score DESC"
+    return dicts(conn.execute(sql, params))
+
+
+# --- assessments + notes (written by LLM agent / UI) ---
+
+def insert_assessment(
+    conn: sqlite3.Connection,
+    assessment_id: str,
+    alert_id: str,
+    verdict: str,
+    typology: str | None = None,
+    rationale: str | None = None,
+    report_md: str | None = None,
+    model: str | None = None,
+) -> None:
+    conn.execute(
+        """INSERT INTO assessments
+           (assessment_id, alert_id, verdict, typology, rationale,
+            report_md, model)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (assessment_id, alert_id, verdict, typology, rationale,
+         report_md, model),
+    )
+
+
+def get_assessments(conn: sqlite3.Connection, alert_id: str) -> list[dict]:
+    return dicts(conn.execute(
+        "SELECT * FROM assessments WHERE alert_id = ? ORDER BY created_at",
+        (alert_id,),
+    ))
+
+
+def latest_assessment(conn: sqlite3.Connection, alert_id: str) -> dict | None:
+    row = conn.execute(
+        "SELECT * FROM assessments WHERE alert_id = ? "
+        "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        (alert_id,),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def insert_note(
+    conn: sqlite3.Connection,
+    note_id: str,
+    alert_id: str,
+    author: str | None,
+    body: str,
+) -> None:
+    conn.execute(
+        "INSERT INTO notes (note_id, alert_id, author, body) VALUES (?, ?, ?, ?)",
+        (note_id, alert_id, author, body),
+    )
+
+
+def list_notes(conn: sqlite3.Connection, alert_id: str) -> list[dict]:
+    return dicts(conn.execute(
+        "SELECT * FROM notes WHERE alert_id = ? ORDER BY created_at",
+        (alert_id,),
+    ))
 
 
 # --- investigation queries (LLM tools + case detail page) ---
