@@ -12,7 +12,7 @@ from .prompts import INVESTIGATOR_SYSTEM, SAR_INSTRUCTIONS
 from . import tools
 
 MODEL = "gpt-4o-mini"
-MAX_ITERATIONS = 10
+MAX_ITERATIONS = 16  # multi-account alerts (chains, scatters) need >10 rounds
 
 Event = dict
 
