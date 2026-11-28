@@ -1,4 +1,4 @@
-"""Outbound delivery: post investigation reports to Slack, Teams, Gmail —
+"""Outbound delivery: post investigation reports to Slack or Resend —
 or to the simulated channel (no external calls, payload logged).
 
 Every attempt is recorded in delivery_log so the Settings screen can show
@@ -6,7 +6,6 @@ what went where.
 """
 from __future__ import annotations
 
-import base64
 import hashlib
 import hmac
 import json
@@ -102,42 +101,6 @@ def slack_open_socket_url(app_token: str) -> str | None:
         return None
 
 
-# --- teams ---
-
-def verify_teams_hmac(secret: str, body: bytes, auth_header: str) -> bool:
-    """Teams outgoing webhooks sign the raw body with a shared secret:
-    Authorization: HMAC <base64(hmac-sha256(body, secret))>."""
-    if not secret or not auth_header:
-        return False
-    expected = base64.b64encode(
-        hmac.new(secret.encode(), body, hashlib.sha256).digest()
-    ).decode()
-    return hmac.compare_digest(auth_header.replace("HMAC ", ""), expected)
-
-
-def teams_post_message(settings: dict[str, str], text: str,
-                       webhook_url: str | None = None,
-                       title: str = "Varda") -> dict:
-    url = webhook_url or settings.get("teams_incoming_webhook", "")
-    if not url:
-        return {"ok": False, "error": "teams_incoming_webhook não configurado"}
-    card = {
-        "@type": "MessageCard",
-        "@context": "https://schema.org/extensions",
-        "themeColor": "2563EB",
-        "summary": title,
-        "title": title,
-        "text": _truncate_md(text),
-    }
-    try:
-        resp = requests.post(url, json=card, timeout=15)
-        if resp.ok:
-            return {"ok": True, "webhook": "configured"}
-        return {"ok": False, "error": f"HTTP {resp.status_code}: {resp.text[:200]}"}
-    except Exception as e:  # noqa: BLE001
-        return {"ok": False, "error": str(e)}
-
-
 # --- resend (email api) ---
 
 def resend_send(settings: dict[str, str], subject: str, body_md: str,
@@ -185,9 +148,6 @@ def deliver_report(conn, report: dict, channel: str,
     if channel == "slack":
         text = f"*Relatório — {title}*\n{_truncate_md(body, CHAT_LIMIT)}"
         result = slack_post_message(settings, text, channel=target)
-    elif channel == "teams":
-        result = teams_post_message(settings, f"**{title}**\n\n{body}",
-                                    webhook_url=target, title=title)
     elif channel == "resend":
         result = resend_send(settings, f"[Varda] {title}", body, to=target)
     elif channel == "simulated":
@@ -216,8 +176,6 @@ def test_channel(conn, channel: str) -> dict:
     settings = _cfg(conn)
     if channel == "slack":
         result = slack_post_message(settings, "✅ Varda: integração Slack funcionando.")
-    elif channel == "teams":
-        result = teams_post_message(settings, "✅ **Varda**: integração Teams funcionando.")
     elif channel == "resend":
         result = resend_send(settings, "[Varda] teste de integração",
                              "Este é um e-mail de teste do Varda.")

@@ -1,4 +1,4 @@
-"""Inbound mention handling shared by Slack, Teams and the local simulator.
+"""Inbound mention handling shared by Slack and the local simulator.
 
 `handle_mention` parses the request text for entity ids (accounts, alerts,
 parties), plus optional scheduling ("a cada 24 horas", "every day"),
@@ -52,20 +52,20 @@ KEYWORD_INTERVALS = [
 ]
 CHANNEL_RE = re.compile(
     r"\b(?:via|por|through|pelo|pela|no|na|para\s+o|para\s+a)\s+"
-    r"(gmail|e-?mails?|resend|slack|teams|simulad[oa])\b", re.IGNORECASE)
-CHANNEL_MAP = {"slack": "slack", "teams": "teams"}
+    r"(gmail|e-?mails?|resend|slack|simulad[oa])\b", re.IGNORECASE)
+CHANNEL_MAP = {"slack": "slack"}
 CANCEL_RE = re.compile(r"\b(cancelar|cancele|cancel|pare|parar|stop|encerrar)\b", re.IGNORECASE)
 
 MIN_INTERVAL_SECONDS = 60
 PARSE_MODEL = "gpt-4o-mini"
-VALID_CHANNELS = {"slack", "teams", "resend", "simulated"}
+VALID_CHANNELS = {"slack", "resend", "simulated"}
 
 PARSE_PROMPT = (
     "You extract intent from messages sent to Varda, an AML investigation agent. "
     "Reply with JSON only, schema:\n"
     '{"accounts": [...], "alerts": [...], "parties": [...], "subject": "...", '
     '"interval_seconds": <int|null>, '
-    '"channel": <"slack"|"teams"|"resend"|"simulated"|null>, '
+    '"channel": <"slack"|"resend"|"simulated"|null>, '
     '"email": <string|null>, "cancel": <bool>}\n'
     "Rules: entity ids are tokens like a_..., al_..., p_... (a_=account, al_=alert, "
     "p_=party) — copy them exactly and never invent. interval_seconds: recurrence "
@@ -266,8 +266,6 @@ def _deliver_to(channel: str, target: str | None) -> dict:
     deliver_to = {"kind": channel, "target": target}
     if channel == "slack":
         deliver_to["channel"] = target
-    elif channel == "teams":
-        deliver_to["webhook"] = target
     return deliver_to
 
 
@@ -288,7 +286,7 @@ def _auto_deliver(investigation_id: str, source: str, target: dict | None) -> No
             f"{inv.get('summary') or ''}"
         )
         target = target or {}
-        kind = target.get("kind") or (source if source in ("slack", "teams") else "simulated")
+        kind = target.get("kind") or (source if source == "slack" else "simulated")
         if kind == "gmail":
             kind = "resend"  # legacy channel name
 
@@ -297,11 +295,6 @@ def _auto_deliver(investigation_id: str, source: str, target: dict | None) -> No
                 settings, headline, channel=target.get("channel"))
             notify.deliver_report(conn, report, "slack",
                                   target=target.get("channel"))
-        elif kind == "teams" and integ.enabled(settings, "teams_enabled"):
-            notify.teams_post_message(settings, f"**{headline}**",
-                                      webhook_url=target.get("webhook"))
-            notify.deliver_report(conn, report, "teams",
-                                  target=target.get("webhook"))
         elif kind == "resend":
             notify.deliver_report(conn, report, "resend",
                                   target=target.get("target"))
@@ -382,12 +375,10 @@ def start_scheduled_run(sched: dict) -> str:
 def _resolve_schedule_target(channel: str, parsed: dict, source: str,
                              requester: dict, settings: dict) -> str | None:
     """Where reports for a recurring schedule go: origin channel for
-    slack/teams, an e-mail for gmail/resend (explicit address > slack
+    slack, an e-mail for gmail/resend (explicit address > slack
     profile > the channel's `*_to` setting)."""
     if channel == "slack":
         return (requester.get("deliver_to") or {}).get("channel") or requester.get("channel")
-    if channel == "teams":
-        return None  # uses teams_incoming_webhook from settings
     if channel == "resend":
         if parsed.get("email"):
             return parsed["email"]
@@ -475,7 +466,7 @@ def handle_mention(source: str, text: str, requester: dict | None = None) -> dic
         conn = appdb.ensure_app_db()
         settings = appdb.all_settings(conn)
         conn.close()
-        channel = parsed["channel"] or (source if source in ("slack", "teams") else "simulated")
+        channel = parsed["channel"] or (source if source == "slack" else "simulated")
         target = _resolve_schedule_target(channel, parsed, source, requester, settings)
         now = datetime.now(timezone.utc)
         interval = parsed["interval_seconds"]

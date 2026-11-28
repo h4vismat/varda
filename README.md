@@ -30,7 +30,7 @@ credentials.
 - **API**: `POST /api/investigations` `{subject?, account_ids?, alert_id?}` starts
   one in the background; `GET /api/investigations/<id>` returns status, hypotheses,
   steps and reports; `POST /api/reports/<id>/deliver` sends a report to
-  `slack|teams|gmail|simulated`.
+  `slack|resend|simulated`.
 
 ### Recurring investigations (schedules)
 
@@ -54,14 +54,14 @@ exist in the dataset are dropped and called out in the reply.
 
 Intervals: "a cada N minutos/horas/dias/semanas", "every N hours", or keywords
 ("diariamente", "daily", "hourly", "weekly"). The first run fires immediately.
-Channel override: "via resend|slack|teams|simulado" (or "via e-mail/gmail" —
+Channel override: "via resend|slack|simulado" (or "via e-mail/gmail" —
 same mailer) — resend resolves the recipient from an explicit address in the
 text, the requester's Slack profile e-mail, or the `resend_to` setting.
 Schedules live in the `schedules` table and
 are listed/managed at `/investigations` (run now / cancel) and via
 `GET /api/schedules`, `POST /api/schedules/<id>/{run,cancel}`.
 
-### Slack / Teams / Gmail
+### Slack / Resend
 
 Configured from the **Settings** screen (stored in `varda_app.db`, secrets masked
 in the API):
@@ -71,9 +71,14 @@ in the API):
   Events endpoint `POST /api/hooks/slack` (URL verification + `app_mention`,
   signature-checked with `slack_signing_secret`). Replies/reports go through
   `chat.postMessage` with `slack_bot_token`.
-- **Teams** — point an outgoing webhook at `POST /api/hooks/teams` (HMAC-checked
-  with `teams_outgoing_secret`); reports are posted back through the channel's
-  incoming webhook (`teams_incoming_webhook`).
+
+  **Add to Slack** — the Settings page has a one-click install button. Create
+  the Slack app at api.slack.com → "From a manifest" using the ready-made
+  `GET /api/slack/manifest.json`, set `SLACK_CLIENT_ID`/`SLACK_CLIENT_SECRET`
+  (env or Settings), then click the button: the OAuth v2 flow
+  (`/api/oauth/slack/start` → `…/callback`) stores the workspace's bot token,
+  team name and default report channel automatically. The OAuth redirect goes
+  through the browser, so the flow works on localhost too.
 - **Resend** — reports sent via the Resend e-mail API. Set `RESEND_API_KEY` in
   `.env` (seeded into settings on startup) or paste `resend_api_key` in
   Settings; `resend_from`/`resend_to` optional — the `onboarding@resend.dev`
@@ -81,7 +86,7 @@ in the API):
   other recipients need a verified domain). "via e-mail/gmail/resend" in a
   mention all route here — it's the only mailer.
 
-Mentioning `@Varda investigue a conta a_…` on Slack/Teams creates an
+Mentioning `@Varda investigue a conta a_…` on Slack creates an
 investigation, acknowledges immediately, and posts the report back to the
 originating channel when it completes (`auto_deliver`). Use the **Simular menção**
 box in Settings (or `POST /api/simulate/mention`) to run the exact same pipeline
