@@ -372,7 +372,9 @@ def list_investigations(
         sql += " AND status = ?"
         params.append(status)
     if user_id:
-        sql += " AND user_id = ?"
+        # shared rows (user_id NULL — e.g. Slack-triggered work) are visible
+        # to everyone, same rule as _owns / list_datasets
+        sql += " AND (user_id = ? OR user_id IS NULL)"
         params.append(user_id)
     sql += " ORDER BY created_at DESC"
     invs = dicts(conn.execute(sql, params))
@@ -582,7 +584,7 @@ def list_schedules(conn: sqlite3.Connection, user_id: str | None = None) -> list
     sql = "SELECT * FROM schedules"
     params: list = []
     if user_id:
-        sql += " WHERE user_id = ?"
+        sql += " WHERE (user_id = ? OR user_id IS NULL)"
         params.append(user_id)
     sql += " ORDER BY enabled DESC, created_at DESC"
     return [_sched_row(r) for r in conn.execute(sql, params)]
