@@ -50,16 +50,14 @@ const SECTIONS: { id: string; title: string; channel?: Channel; desc: string; fi
     ],
   },
   {
-    id: 'gmail',
-    title: 'Gmail',
-    channel: 'gmail',
-    desc: 'Envio de relatórios por e-mail via SMTP do Gmail (requer senha de app, não a senha da conta).',
+    id: 'resend',
+    title: 'Resend',
+    channel: 'resend',
+    desc: 'Envio de relatórios por e-mail via API do Resend — só precisa da API key (re_…), sem senha de app. Domínio de teste onboarding@resend.dev funciona de cara.',
     fields: [
-      { key: 'gmail_enabled', label: 'Ativado' },
-      { key: 'gmail_user', label: 'Usuário Gmail', placeholder: 'voce@gmail.com' },
-      { key: 'gmail_app_password', label: 'Senha de app', secret: true },
-      { key: 'gmail_from', label: 'Remetente (opcional)' },
-      { key: 'gmail_to', label: 'Destinatário padrão' },
+      { key: 'resend_api_key', label: 'API key (re_…)', secret: true },
+      { key: 'resend_from', label: 'Remetente', placeholder: 'Varda <onboarding@resend.dev>' },
+      { key: 'resend_to', label: 'Destinatário padrão', placeholder: 'voce@exemplo.com' },
     ],
   },
   {
@@ -176,7 +174,7 @@ export default function Settings() {
       <header>
         <h1 className="font-serif text-2xl font-light text-ink">Configurações</h1>
         <p className="text-sm text-muted mt-1">
-          Integrações do agente Varda — menções entram por Slack/Teams, relatórios saem por Slack, Teams e Gmail.
+          Integrações do agente Varda — menções entram por Slack/Teams, relatórios saem por Slack, Teams ou Resend.
         </p>
       </header>
 

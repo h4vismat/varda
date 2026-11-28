@@ -91,7 +91,7 @@ export const triggerLabel = (s: string) =>
   })[s] ?? s
 
 export const channelLabel = (s: string) =>
-  ({ slack: 'Slack', teams: 'Teams', gmail: 'Gmail', simulated: 'simulado' })[s] ?? s
+  ({ slack: 'Slack', teams: 'Teams', gmail: 'Gmail', resend: 'Resend', simulated: 'simulado' })[s] ?? s
 
 export const deliveryStatusPill = (s: string) =>
   s === 'sent'
@@ -102,3 +102,12 @@ export const deliveryStatusPill = (s: string) =>
 
 export const deliveryStatusLabel = (s: string) =>
   ({ sent: 'enviado', simulated: 'simulado', failed: 'falhou' })[s] ?? s
+
+export const fmtInterval = (seconds: number) => {
+  if (seconds % 604800 === 0)
+    return `${seconds / 604800} semana${seconds > 604800 ? 's' : ''}`
+  if (seconds % 86400 === 0) return `${seconds / 86400} dia${seconds > 86400 ? 's' : ''}`
+  if (seconds % 3600 === 0) return `${seconds / 3600} h`
+  if (seconds % 60 === 0) return `${seconds / 60} min`
+  return `${seconds} s`
+}

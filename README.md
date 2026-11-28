@@ -32,6 +32,27 @@ credentials.
   steps and reports; `POST /api/reports/<id>/deliver` sends a report to
   `slack|teams|gmail|simulated`.
 
+### Recurring investigations (schedules)
+
+Mentions can also schedule periodic monitoring — a background scheduler in the
+API process polls due schedules every ~15s and fires a fresh investigation each
+interval, delivering each report to the requested channel:
+
+```
+@Varda investigue as contas a_…, a_… a cada 24 horas e mande o relatório via gmail
+@Varda investigate accounts a_… each 30 minutes via slack
+@Varda pare de investigar a_…          # cancels the matching schedule
+```
+
+Intervals: "a cada N minutos/horas/dias/semanas", "every N hours", or keywords
+("diariamente", "daily", "hourly", "weekly"). The first run fires immediately.
+Channel override: "via resend|slack|teams|simulado" (or "via e-mail/gmail" —
+same mailer) — resend resolves the recipient from an explicit address in the
+text, the requester's Slack profile e-mail, or the `resend_to` setting.
+Schedules live in the `schedules` table and
+are listed/managed at `/investigations` (run now / cancel) and via
+`GET /api/schedules`, `POST /api/schedules/<id>/{run,cancel}`.
+
 ### Slack / Teams / Gmail
 
 Configured from the **Settings** screen (stored in `varda_app.db`, secrets masked
@@ -45,7 +66,12 @@ in the API):
 - **Teams** — point an outgoing webhook at `POST /api/hooks/teams` (HMAC-checked
   with `teams_outgoing_secret`); reports are posted back through the channel's
   incoming webhook (`teams_incoming_webhook`).
-- **Gmail** — reports sent via Gmail SMTP (`gmail_user` + `gmail_app_password`).
+- **Resend** — reports sent via the Resend e-mail API. Set `RESEND_API_KEY` in
+  `.env` (seeded into settings on startup) or paste `resend_api_key` in
+  Settings; `resend_from`/`resend_to` optional — the `onboarding@resend.dev`
+  sender works out of the box (delivers to your own Resend account address;
+  other recipients need a verified domain). "via e-mail/gmail/resend" in a
+  mention all route here — it's the only mailer.
 
 Mentioning `@Varda investigue a conta a_…` on Slack/Teams creates an
 investigation, acknowledges immediately, and posts the report back to the
