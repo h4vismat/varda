@@ -29,17 +29,19 @@ export default function App() {
       <div className="flex h-screen bg-bg text-ink overflow-hidden">
         <NavRail />
         <main className="flex-1 overflow-y-auto">
-          <Routes>
-            <Route path="/" element={<Dashboard />} />
-            <Route path="/alerts" element={<Alerts />} />
-            <Route path="/alerts/:id" element={<CaseDetail />} />
-            <Route path="/investigations" element={<Investigations />} />
-            <Route path="/investigations/:id" element={<InvestigationDetail />} />
-            <Route path="/evaluation" element={<Evaluation />} />
-            <Route path="/explorer" element={<Explorer />} />
-            <Route path="/datasets" element={<Datasets />} />
-            <Route path="/settings" element={<Settings />} />
-          </Routes>
+          <div key={pathname} className="page-enter h-full">
+            <Routes>
+              <Route path="/" element={<Dashboard />} />
+              <Route path="/alerts" element={<Alerts />} />
+              <Route path="/alerts/:id" element={<CaseDetail />} />
+              <Route path="/investigations" element={<Investigations />} />
+              <Route path="/investigations/:id" element={<InvestigationDetail />} />
+              <Route path="/evaluation" element={<Evaluation />} />
+              <Route path="/explorer" element={<Explorer />} />
+              <Route path="/datasets" element={<Datasets />} />
+              <Route path="/settings" element={<Settings />} />
+            </Routes>
+          </div>
         </main>
         {chatOpen ? (
           <ChatSidebar onClose={() => toggleChat(false)} />
