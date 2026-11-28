@@ -18,6 +18,7 @@ SETTING_KEYS: dict[str, bool] = {
     "slack_team_id": False,        # set by the OAuth callback
     "slack_team_name": False,      # set by the OAuth callback
     "slack_oauth_state": True,     # transient CSRF nonce for the OAuth flow
+    "slack_oauth_next": True,      # transient SPA path to land on after install
     # resend (email API)
     "resend_api_key": True,        # re_…
     "resend_from": False,          # e.g. "Varda <onboarding@resend.dev>"

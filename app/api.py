@@ -131,6 +131,10 @@ def auth_me(request: Request):
             "authenticated": user is not None,
             "onboarded": bool(user and user["onboarded"]),
             "dataset": (user or {}).get("dataset"),
+            "slack": {
+                "configured": bool(settings.get("slack_client_id")),
+                "team": settings.get("slack_team_name") or None,
+            },
             "user": user and {
                 "name": user["name"], "email": user["email"],
                 "avatar_url": user["avatar_url"], "provider": user["provider"],
@@ -769,8 +773,10 @@ def _settings_redirect(**params) -> RedirectResponse:
 
 
 @app.get("/api/oauth/slack/start")
-def slack_oauth_start(request: Request):
-    """Redirect to Slack's consent screen (the 'Add to Slack' button target)."""
+def slack_oauth_start(request: Request, next: str | None = None):
+    """Redirect to Slack's consent screen (the 'Add to Slack' button target).
+    `next` is a local SPA path the callback redirects back to (settings by
+    default; onboarding passes /onboarding)."""
     conn = appdb.ensure_app_db()
     try:
         settings = appdb.all_settings(conn)
@@ -783,6 +789,9 @@ def slack_oauth_start(request: Request):
         base = oauth.resolve_base_url(request, settings)
         url, state = oauth.slack_authorize_url(settings["slack_client_id"], base)
         appdb.set_setting(conn, "slack_oauth_state", state)
+        appdb.set_setting(conn, "slack_oauth_next",
+                          next if next and next.startswith("/") and not next.startswith("//")
+                          else "")
         conn.commit()
         return RedirectResponse(url)
     finally:
@@ -795,17 +804,21 @@ def slack_oauth_callback(request: Request, code: str | None = None,
     conn = appdb.ensure_app_db()
     try:
         settings = appdb.all_settings(conn)
+        target = settings.get("slack_oauth_next") or "/settings"
+        if not target.startswith("/") or target.startswith("//"):
+            target = "/settings"
         if error:
-            return _settings_redirect(error=f"slack: {error}")
+            return _spa_redirect(target, error=f"slack: {error}")
         expected = settings.get("slack_oauth_state", "")
         if not code or not expected or state != expected:
-            return _settings_redirect(error="slack: estado inválido — tente de novo")
+            return _spa_redirect(target, error="slack: estado inválido — tente de novo")
         base = oauth.resolve_base_url(request, settings)
         data = oauth.slack_exchange_code(settings, code, base)
         if not data.get("ok"):
-            return _settings_redirect(error=f"slack: {data.get('error', 'oauth_failed')}")
+            return _spa_redirect(target, error=f"slack: {data.get('error', 'oauth_failed')}")
         updates = {
             "slack_oauth_state": "",
+            "slack_oauth_next": "",
             "slack_enabled": "1",
             "slack_bot_token": data.get("access_token", ""),
             "slack_team_id": (data.get("team") or {}).get("id", ""),
@@ -819,7 +832,7 @@ def slack_oauth_callback(request: Request, code: str | None = None,
     finally:
         conn.close()
     socket_mode.ensure_running()  # pick up the fresh bot/app tokens
-    return _settings_redirect(installed="slack")
+    return _spa_redirect(target, installed="slack")
 
 
 @app.post("/api/settings/{channel}/disconnect")
