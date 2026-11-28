@@ -41,10 +41,14 @@ CREATE TABLE alerts (
     alert_id           TEXT PRIMARY KEY,
     pattern            TEXT NOT NULL,
     severity           TEXT NOT NULL,
+    typology           TEXT,
     primary_account_id TEXT REFERENCES accounts(account_id),
     window_start       TEXT,
     window_end         TEXT,
     score              REAL,
+    n_movements        INTEGER NOT NULL DEFAULT 0,
+    n_accounts         INTEGER NOT NULL DEFAULT 0,
+    total_amount_minor INTEGER NOT NULL DEFAULT 0,
     summary            TEXT,
     created_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
@@ -56,6 +60,27 @@ CREATE TABLE alert_movements (
     PRIMARY KEY (alert_id, movement_id)
 );
 CREATE INDEX idx_alert_movements_movement ON alert_movements(movement_id);
+
+CREATE TABLE assessments (
+    assessment_id TEXT PRIMARY KEY,
+    alert_id      TEXT NOT NULL REFERENCES alerts(alert_id),
+    verdict       TEXT NOT NULL CHECK (verdict IN ('escalate', 'dismiss', 'inconclusive')),
+    typology      TEXT,
+    rationale     TEXT,
+    report_md     TEXT,
+    model         TEXT,
+    created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX idx_assessments_alert ON assessments(alert_id);
+
+CREATE TABLE notes (
+    note_id    TEXT PRIMARY KEY,
+    alert_id   TEXT NOT NULL REFERENCES alerts(alert_id),
+    author     TEXT,
+    body       TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX idx_notes_alert ON notes(alert_id);
 """
 
 # Load order matters: FK targets first.

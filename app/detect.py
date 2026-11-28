@@ -42,6 +42,15 @@ SEVERITY_BY_PATTERN = {
     "fan_out": "medium",
 }
 
+TYPOLOGY_BY_PATTERN = {
+    "circular_flow": "layering — circular flow",
+    "rapid_pass_through": "layering — rapid movement of funds",
+    "multi_hop_chain": "layering — multi-hop transfer chain",
+    "scatter_gather": "layering — scatter-gather restructuring",
+    "fan_in": "collection — fan-in aggregation",
+    "fan_out": "distribution — fan-out dispersion",
+}
+
 
 def _ts(s: str) -> datetime:
     return datetime.fromisoformat(s)
@@ -53,6 +62,10 @@ def _alert_id() -> str:
 
 def _emit(conn, pattern, primary_account_id, movs, score, summary):
     movs = sorted(movs, key=lambda m: m["settled_at"])
+    n_accounts = len(
+        {m["source_account_id"] for m in movs}
+        | {m["destination_account_id"] for m in movs}
+    )
     insert_alert(
         conn,
         alert_id=_alert_id(),
@@ -64,6 +77,9 @@ def _emit(conn, pattern, primary_account_id, movs, score, summary):
         score=score,
         summary=summary,
         movement_ids=[m["movement_id"] for m in movs],
+        typology=TYPOLOGY_BY_PATTERN[pattern],
+        n_accounts=n_accounts,
+        total_amount_minor=sum(m["amount_minor"] for m in movs),
     )
 
 
