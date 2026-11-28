@@ -38,7 +38,13 @@ def _dedupe(event_id: str) -> bool:
 
 
 def _dispatch_event(event: dict, settings: dict[str, str]) -> None:
-    if event.get("type") != "app_mention" or event.get("subtype"):
+    """Accept channel @mentions and direct messages to the bot.
+    DMs arrive as message events with channel_type=im (no <@bot> tag needed)."""
+    is_mention = event.get("type") == "app_mention"
+    is_dm = (event.get("type") == "message"
+             and event.get("channel_type") == "im"
+             and not event.get("bot_id"))  # ignore our own replies
+    if (not (is_mention or is_dm)) or event.get("subtype"):
         return
     text = event.get("text") or ""
     channel = event.get("channel")
