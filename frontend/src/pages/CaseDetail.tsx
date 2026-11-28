@@ -16,8 +16,9 @@ import {
   type Verdict,
 } from '../api'
 import { useChat } from '../chat/ChatContext'
+import Money from '../components/Money'
 import { ErrorState, Skeleton } from '../components/States'
-import { brl, fmtDateTime, patternTitle, severityLabel, severityPill, shortId, verdictLabel } from '../lib/format'
+import { brl, brlCompact, fmtDateTime, patternTitle, severityLabel, severityPill, shortId, verdictLabel } from '../lib/format'
 
 const TABS = ['Rede', 'Evidências', 'Envolvidos', 'Linha do tempo', 'Avaliações', 'Notas'] as const
 
@@ -184,7 +185,7 @@ export default function CaseDetail() {
       source: m.source_account_id,
       target: m.destination_account_id,
       label: `${brl(m.amount_minor)} · ${m.movement_id}`,
-      amt: brl(m.amount_minor),
+      amt: brlCompact(m.amount_minor),
       amount: m.amount_minor,
     }))
     return { nodes, links }
@@ -338,12 +339,12 @@ export default function CaseDetail() {
           {[
             ['Score', alert.score?.toFixed(2) ?? '—'],
             ['Evidências', String(alert.n_movements)],
-            ['Volume', brl(alert.total_amount_minor)],
+            ['Volume', <Money key="v" minor={alert.total_amount_minor} />],
             ['Contas', String(alert.n_accounts)],
           ].map(([k, v]) => (
             <div key={k} className="bg-white border border-edge rounded-lg px-3 py-2">
               <div className="text-[10px] uppercase tracking-wider text-muted">{k}</div>
-              <div className="text-sm font-semibold text-ink">{v}</div>
+              <div className="text-sm font-semibold text-ink" style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{v}</div>
             </div>
           ))}
         </div>
@@ -456,12 +457,12 @@ export default function CaseDetail() {
                     <div className="bg-white rounded-lg px-2 py-2">
                       <div className="text-[10px] uppercase text-muted">Enviado</div>
                       <div className="text-sm text-ink">{acctDetail.sent_count}×</div>
-                      <div className="text-[11px] text-muted">{brl(acctDetail.sent_total_minor)}</div>
+                      <div className="text-[11px] text-muted"><Money minor={acctDetail.sent_total_minor} /></div>
                     </div>
                     <div className="bg-white rounded-lg px-2 py-2">
                       <div className="text-[10px] uppercase text-muted">Recebido</div>
                       <div className="text-sm text-ink">{acctDetail.received_count}×</div>
-                      <div className="text-[11px] text-muted">{brl(acctDetail.received_total_minor)}</div>
+                      <div className="text-[11px] text-muted"><Money minor={acctDetail.received_total_minor} /></div>
                     </div>
                   </div>
                   <div className="text-xs text-muted space-y-1">
@@ -483,7 +484,7 @@ export default function CaseDetail() {
                         <div key={c.counterparty} className="flex justify-between text-[11px] font-mono">
                           <span className="text-blue">{shortId(c.counterparty, 14)}</span>
                           <span className="text-muted">
-                            {c.n}× · {brl(c.total_minor)}
+                            {c.n}× · <Money minor={c.total_minor} />
                           </span>
                         </div>
                       ))}
@@ -528,7 +529,7 @@ export default function CaseDetail() {
                   <td className="px-4 py-2 font-mono text-xs text-blue">{shortId(m.movement_id, 14)}</td>
                   <td className="px-4 py-2 font-mono text-xs text-ink">{shortId(m.source_account_id, 14)}</td>
                   <td className="px-4 py-2 font-mono text-xs text-ink">{shortId(m.destination_account_id, 14)}</td>
-                  <td className="px-4 py-2 text-right text-ink">{brl(m.amount_minor)}</td>
+                  <td className="px-4 py-2 text-right text-ink"><Money minor={m.amount_minor} compact={false} /></td>
                   <td className="px-4 py-2 font-mono text-xs text-muted">{fmtDateTime(m.settled_at)}</td>
                 </tr>
               ))}

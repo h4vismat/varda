@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import ForceGraph2D from 'react-force-graph-2d'
 import { getAlerts, getEgo, type Alert, type Ego } from '../api'
 import Mascot from '../components/Mascot'
-import { brl, fmtDateTime, patternTitle, shortId } from '../lib/format'
+import Money from '../components/Money'
+import { brl, brlCompact, fmtDateTime, patternTitle, shortId } from '../lib/format'
 
 const NODE_COLORS = {
   center: '#FCBF49',
@@ -65,7 +66,7 @@ export default function Explorer() {
       source: e.src,
       target: e.dst,
       total: e.total_minor,
-      amt: `${brl(e.total_minor)}${e.n_movements > 1 ? ` ×${e.n_movements}` : ''}`,
+      amt: `${brlCompact(e.total_minor)}${e.n_movements > 1 ? ` ×${e.n_movements}` : ''}`,
       label: `${e.n_movements} movimentações — ${brl(e.total_minor)}\n${fmtDateTime(e.first_at)} → ${fmtDateTime(e.last_at)}`,
     }))
     return {
@@ -243,7 +244,7 @@ export default function Explorer() {
                     <td className="px-4 py-2 text-blue">{shortId(e.src, 14)}</td>
                     <td className="px-4 py-2 text-blue">{shortId(e.dst, 14)}</td>
                     <td className="px-4 py-2 text-right">{e.n_movements}</td>
-                    <td className="px-4 py-2 text-right text-ink">{brl(e.total_minor)}</td>
+                    <td className="px-4 py-2 text-right text-ink"><Money minor={e.total_minor} /></td>
                     <td className="px-4 py-2 text-muted">{fmtDateTime(e.first_at)} → {fmtDateTime(e.last_at)}</td>
                   </tr>
                 ))}

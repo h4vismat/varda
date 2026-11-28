@@ -4,8 +4,9 @@ import { getAlerts, type Alert, type Verdict } from '../api'
 import { MessageSquare } from 'lucide-react'
 import { useChat } from '../chat/ChatContext'
 import Mascot from '../components/Mascot'
+import Money from '../components/Money'
 import { ErrorState, Skeleton } from '../components/States'
-import { brl, fmtDateTime, patternTitle, severityLabel, severityPill, shortId, verdictLabel, verdictPill } from '../lib/format'
+import { fmtDateTime, patternTitle, severityLabel, severityPill, shortId, verdictLabel, verdictPill } from '../lib/format'
 
 const PATTERNS = [
   'fan_in',
@@ -142,7 +143,7 @@ export default function Alerts() {
                   {a.score?.toFixed(2) ?? '—'}
                 </td>
                 <td className="px-4 py-2.5 text-right font-mono text-xs text-muted">{a.n_movements}</td>
-                <td className="px-4 py-2.5 text-right text-ink">{brl(a.total_amount_minor)}</td>
+                <td className="px-4 py-2.5 text-right text-ink"><Money minor={a.total_amount_minor} /></td>
                 <td className="px-4 py-2.5 text-xs text-muted font-mono">
                   {fmtDateTime(a.window_start ?? '')}
                 </td>
