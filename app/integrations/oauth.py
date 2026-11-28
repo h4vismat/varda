@@ -21,6 +21,7 @@ SLACK_BOT_SCOPES = [
     "chat:write",          # post replies and reports
     "chat:write.public",   # post to channels the bot hasn't joined
     "im:history", "im:read", "im:write",  # DMs
+    "users:read",          # users.info — requester profile lookup
     "users:read.email",    # resolve requester e-mail for resend delivery
     "incoming-webhook",    # pick a default report channel at install time
 ]
