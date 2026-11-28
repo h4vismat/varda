@@ -40,6 +40,7 @@ SEVERITY_BY_PATTERN = {
     "scatter_gather": "high",
     "fan_in": "medium",
     "fan_out": "medium",
+    "self_transfer": "low",
 }
 
 TYPOLOGY_BY_PATTERN = {
@@ -49,6 +50,7 @@ TYPOLOGY_BY_PATTERN = {
     "scatter_gather": "layering — scatter-gather restructuring",
     "fan_in": "collection — fan-in aggregation",
     "fan_out": "distribution — fan-out dispersion",
+    "self_transfer": "layering — transfers between own accounts",
 }
 
 
@@ -322,6 +324,32 @@ def detect_scatter_gather(conn, movements):
     return emitted
 
 
+# --- self_transfer -----------------------------------------------------------
+
+def detect_self_transfer(conn, movements):
+    """Both endpoints owned by the same party — funds moved between own
+    accounts. Rare in this fixture (3 movements) so every hit is flagged;
+    severity low since internal transfers are often legitimate."""
+    party_of = {
+        r["account_id"]: r["party_id"]
+        for r in conn.execute("SELECT account_id, party_id FROM accounts")
+    }
+    by_party = defaultdict(list)
+    for m in movements:
+        src_party = party_of.get(m["source_account_id"])
+        if src_party is not None and src_party == party_of.get(m["destination_account_id"]):
+            by_party[src_party].append(m)
+
+    for party, movs in by_party.items():
+        _emit(
+            conn, "self_transfer", movs[0]["source_account_id"], movs,
+            min(1.0, len(movs) / 3),
+            f"party {party} moved funds between its own accounts "
+            f"({len(movs)} transfer{'s' if len(movs) > 1 else ''})",
+        )
+    return len(by_party)
+
+
 # --- runner ------------------------------------------------------------------
 
 DETECTORS = [
@@ -329,6 +357,7 @@ DETECTORS = [
     ("circular_flow", detect_circular),
     ("multi_hop_chain", detect_chains),
     ("scatter_gather", detect_scatter_gather),
+    ("self_transfer", detect_self_transfer),
     ("rapid_pass_through", detect_pass_through),
     ("fan_in", lambda c, m: _fan(c, m, "in")),
     ("fan_out", lambda c, m: _fan(c, m, "out")),
