@@ -136,3 +136,17 @@ def chat(req: ChatRequest):
             yield chunk
 
     return StreamingResponse(async_stream(), media_type="text/event-stream")
+
+
+@app.get("/api/ego")
+def ego(account: str, depth: int = 2, direction: str = "both",
+        since: str | None = None, until: str | None = None):
+    """Aggregated ego-subgraph around an account (see db.ego_network)."""
+    if not account:
+        raise HTTPException(400, "account is required")
+    conn = db.ensure_db()
+    result = db.ego_network(conn, account, depth=depth, direction=direction,
+                            since=since, until=until)
+    if not result["nodes"]:
+        raise HTTPException(404, f"no movements for account {account}")
+    return result

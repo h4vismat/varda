@@ -1,10 +1,18 @@
 """Graph rendering helpers (pyvis) for evidence subnetworks."""
 from __future__ import annotations
 
+import math
 import tempfile
 
 import streamlit.components.v1 as components
 from pyvis.network import Network
+
+
+def _render(net: Network, height: int = 470) -> None:
+    with tempfile.NamedTemporaryFile(suffix=".html", delete=False) as f:
+        net.write_html(f.name, open_browser=False)
+        html = open(f.name).read()
+    components.html(html, height=height, scrolling=False)
 
 
 def alert_graph(movements: list[dict]) -> None:
@@ -17,6 +25,7 @@ def alert_graph(movements: list[dict]) -> None:
 
     net = Network(height="450px", width="100%", directed=True, bgcolor="#0e141c", font_color="#cbd5e1")
     net.barnes_hut()
+    max_amt = max((m["amount_minor"] for m in movements), default=1)
     for m in movements:
         for a in (m["source_account_id"], m["destination_account_id"]):
             if a not in net.get_nodes():
@@ -31,9 +40,56 @@ def alert_graph(movements: list[dict]) -> None:
             m["source_account_id"],
             m["destination_account_id"],
             title=f"{m['movement_id']} — R$ {m['amount_minor'] / 100:,.2f}",
+            width=1 + 4 * m["amount_minor"] / max_amt,
         )
 
-    with tempfile.NamedTemporaryFile(suffix=".html", delete=False) as f:
-        net.write_html(f.name, open_browser=False)
-        html = open(f.name).read()
-    components.html(html, height=470, scrolling=False)
+    _render(net)
+
+
+def network_graph(ego: dict, center_party: str | None = None) -> None:
+    """Render db.ego_network() output: node size ~ volume, edge width ~ amount.
+
+    Colors: red = appears in an alert, orange = same party as center,
+    teal = individual, slate = merchant.
+    """
+    center = ego["center"]
+    max_total = max((e["total_minor"] for e in ego["edges"]), default=1)
+    max_vol = max(
+        (n["in_minor"] + n["out_minor"] for n in ego["nodes"]), default=1
+    )
+
+    net = Network(height="550px", width="100%", directed=True,
+                  bgcolor="#0e141c", font_color="#cbd5e1")
+    net.barnes_hut()
+    for n in ego["nodes"]:
+        aid = n["account_id"]
+        if aid == center:
+            color = "#ffd166"
+        elif n.get("in_alert"):
+            color = "#e5484d"
+        elif center_party and n["party_id"] == center_party:
+            color = "#f4a261"
+        else:
+            color = "#4cc9c0" if n["account_type"] == "individual" else "#7c8db5"
+        net.add_node(
+            aid,
+            label=aid[:12] + "…",
+            title=(
+                f"{aid}\nparty {n['party_id']} ({n['account_type']})\n"
+                f"in R$ {n['in_minor']/100:,.2f} / out R$ {n['out_minor']/100:,.2f}"
+            ),
+            size=12 + 26 * math.sqrt((n["in_minor"] + n["out_minor"]) / max_vol),
+            color=color,
+            shape="diamond" if n["account_type"] == "merchant" else "dot",
+            borderWidth=3 if aid == center else 1,
+        )
+    for e in ego["edges"]:
+        net.add_edge(
+            e["src"], e["dst"],
+            title=(
+                f"{e['n_movements']} movements — R$ {e['total_minor']/100:,.2f}\n"
+                f"{e['first_at'][:16]} → {e['last_at'][:16]}"
+            ),
+            width=1 + 6 * e["total_minor"] / max_total,
+        )
+    _render(net, height=570)

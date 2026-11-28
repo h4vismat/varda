@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -315,6 +316,87 @@ def query_sql(conn: sqlite3.Connection, sql: str) -> str:
     if len(rows) > 500:
         rows = rows[:500]
     return json.dumps(rows, default=str)
+
+
+# --- network exploration (explorer page / api) ---
+
+def ego_network(
+    conn: sqlite3.Connection,
+    center: str,
+    depth: int = 2,
+    direction: str = "both",
+    since: str | None = None,
+    until: str | None = None,
+    max_edges: int = 500,
+) -> dict:
+    """Aggregated ego-subgraph around an account.
+
+    Nodes carry party/type metadata; edges are collapsed to
+    (src, dst, n_movements, total_amount_minor, first, last) so heavy
+    corridors are readable. direction: out|in|both.
+    """
+    if direction not in ("out", "in", "both"):
+        raise ValueError("direction must be out|in|both")
+    since = since or "0000"
+    until = until or "9999"
+
+    reach = dicts(conn.execute(
+        """WITH RECURSIVE reach(node, depth) AS (
+               SELECT ? AS node, 0 AS depth
+               UNION
+               SELECT CASE WHEN m.source_account_id = r.node
+                           THEN m.destination_account_id
+                           ELSE m.source_account_id END,
+                      r.depth + 1
+               FROM reach r
+               JOIN movements m ON (
+                   (m.source_account_id = r.node AND ? IN ('out', 'both'))
+                   OR (m.destination_account_id = r.node AND ? IN ('in', 'both'))
+               ) AND m.settled_at BETWEEN ? AND ?
+               WHERE r.depth < ?
+           )
+           SELECT node, MIN(depth) AS depth FROM reach GROUP BY node""",
+        (center, direction, direction, since, until, depth),
+    ))
+    nodes_meta = {r["node"]: r["depth"] for r in reach}
+    if len(nodes_meta) <= 1:
+        return {"center": center, "nodes": [], "edges": []}
+
+    placeholders = ",".join("?" for _ in nodes_meta)
+    edges = dicts(conn.execute(
+        f"""SELECT source_account_id AS src, destination_account_id AS dst,
+                   COUNT(*) AS n_movements, SUM(amount_minor) AS total_minor,
+                   MIN(settled_at) AS first_at, MAX(settled_at) AS last_at
+            FROM movements
+            WHERE source_account_id IN ({placeholders})
+              AND destination_account_id IN ({placeholders})
+              AND settled_at BETWEEN ? AND ?
+            GROUP BY src, dst
+            ORDER BY total_minor DESC""",
+        (*nodes_meta, *nodes_meta, since, until),
+    ))
+    if len(edges) > max_edges:
+        edges = edges[:max_edges]
+
+    volumes = defaultdict(lambda: {"in_minor": 0, "out_minor": 0})
+    for e in edges:
+        volumes[e["dst"]]["in_minor"] += e["total_minor"]
+        volumes[e["src"]]["out_minor"] += e["total_minor"]
+
+    alert_accounts = {r[0] for r in conn.execute(
+        "SELECT DISTINCT primary_account_id FROM alerts WHERE primary_account_id IS NOT NULL"
+    )}
+    nodes = dicts(conn.execute(
+        f"""SELECT a.account_id, a.account_type, a.party_id
+            FROM accounts a WHERE a.account_id IN ({placeholders})""",
+        tuple(nodes_meta),
+    ))
+    for n in nodes:
+        n["depth"] = nodes_meta[n["account_id"]]
+        n.update(volumes[n["account_id"]])
+        n["in_alert"] = n["account_id"] in alert_accounts
+
+    return {"center": center, "nodes": nodes, "edges": edges}
 
 
 # --- stats (dashboard) ---
