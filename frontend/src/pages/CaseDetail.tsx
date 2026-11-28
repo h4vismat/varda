@@ -55,6 +55,9 @@ export default function CaseDetail() {
   const [error, setError] = useState('')
   const graphRef = useRef<HTMLDivElement>(null)
   const [graphSize, setGraphSize] = useState({ w: 700, h: 420 })
+  const manualPos = useRef<Record<string, { fx: number; fy: number }>>({})
+  const [animT, setAnimT] = useState(1)
+  const animatedFor = useRef<string | null>(null)
   const { send: chatSend } = useChat()
   const navigate = useNavigate()
 
@@ -98,6 +101,23 @@ export default function CaseDetail() {
     () => (detail ? [...detail.movements, ...extraMovs] : []),
     [detail, extraMovs],
   )
+
+  // entrance animation: staggered pop-in of nodes, then edges — once per alert
+  useEffect(() => {
+    if (!detail || animatedFor.current === detail.alert.alert_id) return
+    animatedFor.current = detail.alert.alert_id
+    manualPos.current = {}
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    setAnimT(0)
+    const start = performance.now()
+    const step = () => {
+      const t = Math.min(1, (performance.now() - start) / 900)
+      setAnimT(t)
+      if (t < 1) requestAnimationFrame(step)
+    }
+    const h = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(h)
+  }, [detail])
 
   const graphData = useMemo(() => {
     if (!detail) return { nodes: [] as any[], links: [] as any[] }
@@ -175,15 +195,18 @@ export default function CaseDetail() {
         pos[a] = { fx: (d - maxD / 2) * 180, fy: (i - (layerSize - 1) / 2) * 90 }
       }
     }
+    for (const a of accounts) if (manualPos.current[a]) pos[a] = manualPos.current[a]
 
-    const nodes = accounts.map((a) => ({
+    const nodes = accounts.map((a, i) => ({
+      i,
       id: a,
       party: partyOf[a] ?? '',
       hub: a === hub,
       color: a === hub ? '#D62828' : evidenceAccts.has(a) ? '#0A0A0A' : '#2563EB',
       ...(pos[a] ?? {}),
     }))
-    const links = movements.map((m) => ({
+    const links = movements.map((m, i) => ({
+      i,
       source: m.source_account_id,
       target: m.destination_account_id,
       label: `${brl(m.amount_minor)} · ${m.movement_id}`,
@@ -393,44 +416,60 @@ export default function CaseDetail() {
             nodeLabel={(n: any) => `${n.id}\n${n.party}`}
             nodeCanvasObject={(node: any, ctx, scale) => {
               const dim = neighborSet && !neighborSet.has(node.id)
-              const r = node.hub ? 6 : 3.5
-              ctx.globalAlpha = dim ? 0.25 : 1
+              const enter = 1 - Math.pow(1 - Math.max(0, Math.min(1, (animT * 900 - (node.i ?? 0) * 50) / 250)), 3)
+              const r = (node.hub ? 6 : 3.5) * (0.5 + 0.5 * enter)
+              ctx.globalAlpha = (dim ? 0.25 : 1) * enter
               ctx.beginPath()
               ctx.arc(node.x, node.y, r, 0, 2 * Math.PI)
               ctx.fillStyle = node.color
               ctx.fill()
-              const fs = Math.max(3, 8 / scale)
-              ctx.font = `${fs}px "JetBrains Mono", monospace`
-              ctx.textAlign = 'center'
-              ctx.fillStyle = '#0A0A0A'
-              ctx.fillText(shortId(node.id, 10), node.x, node.y + r + fs + 1)
-              ctx.fillStyle = '#6B6B6B'
-              ctx.fillText(shortId(node.party, 10), node.x, node.y + r + 2 * fs + 2)
+              if (enter > 0.5) {
+                const fs = Math.max(3, 8 / scale)
+                ctx.font = `${fs}px "JetBrains Mono", monospace`
+                ctx.textAlign = 'center'
+                ctx.fillStyle = '#0A0A0A'
+                ctx.fillText(shortId(node.id, 10), node.x, node.y + r + fs + 1)
+                ctx.fillStyle = '#6B6B6B'
+                ctx.fillText(shortId(node.party, 10), node.x, node.y + r + 2 * fs + 2)
+              }
               ctx.globalAlpha = 1
             }}
             linkLabel={(l: any) => l.label}
             linkCanvasObject={(link: any, ctx, scale) => {
               const s = link.source, t = link.target
               if (typeof s !== 'object' || typeof t !== 'object') return
+              const enter = Math.max(0, Math.min(1, (animT * 900 - 400 - (link.i ?? 0) * 30) / 200))
+              if (enter <= 0) return
+              ctx.globalAlpha = enter
               const fs = Math.max(3, 7 / scale)
               ctx.font = `${fs}px Sans-Serif`
               ctx.fillStyle = '#6B6B6B'
               ctx.textAlign = 'center'
               ctx.fillText(link.amt, (s.x + t.x) / 2, (s.y + t.y) / 2)
+              ctx.globalAlpha = 1
             }}
             linkCanvasObjectMode={() => 'after'}
             linkDirectionalArrowLength={5}
             linkDirectionalArrowRelPos={1}
-            linkColor={(l: any) =>
-              neighborSet &&
-              !neighborSet.has(l.source.id ?? l.source) &&
-              !neighborSet.has(l.target.id ?? l.target)
-                ? 'rgba(180,185,195,0.35)'
-                : '#C9CDD4'
-            }
+            linkColor={(l: any) => {
+              const enter = Math.max(0, Math.min(1, (animT * 900 - 400 - (l.i ?? 0) * 30) / 200))
+              const a =
+                neighborSet &&
+                !neighborSet.has(l.source.id ?? l.source) &&
+                !neighborSet.has(l.target.id ?? l.target)
+                  ? 0.35
+                  : 1
+              return `rgba(201,205,212,${a * enter})`
+            }}
             linkWidth={(l: any) => 0.6 + 3 * Math.sqrt(l.amount / maxAmount)}
             onNodeClick={onNodeClick}
-            cooldownTicks={120}
+            onNodeDragEnd={(node: any) => {
+              node.fx = node.x
+              node.fy = node.y
+              manualPos.current[node.id] = { fx: node.x, fy: node.y }
+            }}
+            warmupTicks={80}
+            cooldownTicks={0}
           />
           <div className="px-4 py-2 text-[11px] text-muted border-t border-edge">
             Vermelho = hub suspeito · azul = contas expandidas · nós mostram conta + parte ·
