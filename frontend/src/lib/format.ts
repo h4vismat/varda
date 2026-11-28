@@ -14,3 +14,9 @@ export const severityDot = (sev: string) =>
   sev === 'high' ? 'bg-danger' : sev === 'medium' ? 'bg-warn' : 'bg-ok'
 
 export const patternTitle = (p: string) => p.replace(/_/g, ' ')
+
+export const verdictLabel = (v: string) =>
+  ({ escalate: 'escalar', dismiss: 'descartar', inconclusive: 'inconclusivo' })[v] ?? v
+
+export const severityLabel = (s: string) =>
+  ({ high: 'alta', medium: 'média', low: 'baixa' })[s] ?? s

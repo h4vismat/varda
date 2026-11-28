@@ -26,14 +26,14 @@ export default function Evaluation() {
   if (missing) {
     return (
       <div className="max-w-6xl mx-auto px-8 py-16 text-center">
-        <h1 className="font-serif text-2xl font-light text-slate-100 mb-2">Evaluation</h1>
+        <h1 className="font-serif text-2xl font-light text-slate-100 mb-2">Avaliação</h1>
         <p className="text-sm text-slate-500">
-          No eval report yet — run <code className="font-mono text-accent">python -m app.evaluate</code> after ingest+detect.
+          Sem relatório de avaliação — rode <code className="font-mono text-accent">python -m app.evaluate</code> após ingest+detect.
         </p>
       </div>
     )
   }
-  if (!report) return <div className="p-8 text-slate-500">Loading…</div>
+  if (!report) return <div className="p-8 text-slate-500">Carregando…</div>
 
   const s = report.summary
   const detected = report.per_case.filter((c) => c.detected && c.scenario_class === 'planted_alert').length
@@ -42,29 +42,29 @@ export default function Evaluation() {
   return (
     <div className="max-w-6xl mx-auto px-8 py-7 space-y-6">
       <header>
-        <h1 className="font-serif text-2xl font-light text-slate-100">Detector evaluation</h1>
+        <h1 className="font-serif text-2xl font-light text-slate-100">Avaliação dos detectores</h1>
         <p className="text-sm text-slate-500 mt-1">
-          Alerts vs planted ground truth · Jaccard ≥ 0.5 counts as a match
+          Alertas vs. gabarito plantado · Jaccard ≥ 0,5 conta como correspondência
         </p>
       </header>
 
       <section className="grid grid-cols-4 gap-3">
-        <Stat label="Planted detected" value={`${s.planted_cases_detected}/${s.planted_cases_total}`} cls="text-ok" />
-        <Stat label="Alerts matched" value={`${s.alerts_matched}/${s.alerts_total}`} />
-        <Stat label="Unlabeled alerts" value={String(s.alerts_unlabeled)} cls="text-warn" />
-        <Stat label="Controls flagged" value={`${s.control_cases_flagged}/${s.control_cases_total}`} cls="text-teal" />
+        <Stat label="Casos detectados" value={`${s.planted_cases_detected}/${s.planted_cases_total}`} cls="text-ok" />
+        <Stat label="Alertas correspondidos" value={`${s.alerts_matched}/${s.alerts_total}`} />
+        <Stat label="Alertas sem rótulo" value={String(s.alerts_unlabeled)} cls="text-warn" />
+        <Stat label="Controles sinalizados" value={`${s.control_cases_flagged}/${s.control_cases_total}`} cls="text-teal" />
       </section>
 
       <section className="bg-panel border border-edge rounded-xl overflow-hidden">
         <div className="px-4 py-3 border-b border-edge text-sm font-semibold text-slate-300">
-          Per-pattern performance
+          Desempenho por padrão
         </div>
         <table className="w-full text-sm">
           <thead>
             <tr className="text-[10px] uppercase tracking-wider text-slate-500 border-b border-edge">
-              <th className="text-left px-4 py-2.5 font-medium">Pattern</th>
-              <th className="text-right px-4 py-2.5 font-medium">Precision</th>
-              <th className="text-right px-4 py-2.5 font-medium">Recall</th>
+              <th className="text-left px-4 py-2.5 font-medium">Padrão</th>
+              <th className="text-right px-4 py-2.5 font-medium">Precisão</th>
+              <th className="text-right px-4 py-2.5 font-medium">Revocação</th>
               <th className="text-right px-4 py-2.5 font-medium">TP</th>
               <th className="text-right px-4 py-2.5 font-medium">FP</th>
               <th className="text-right px-4 py-2.5 font-medium">FN</th>
@@ -92,7 +92,7 @@ export default function Evaluation() {
       <section className="grid grid-cols-2 gap-3">
         <div className="bg-panel border border-edge rounded-xl p-4">
           <h3 className="text-sm font-semibold text-slate-300 mb-3">
-            Planted cases <span className="text-slate-500 font-normal">({detected}/{s.planted_cases_total} detected)</span>
+            Casos plantados <span className="text-slate-500 font-normal">({detected}/{s.planted_cases_total} detectados)</span>
           </h3>
           <div className="space-y-1 max-h-64 overflow-y-auto">
             {report.per_case
@@ -102,7 +102,7 @@ export default function Evaluation() {
                   <span className="text-teal">{c.case_id.slice(0, 16)}</span>
                   <span className="text-slate-500">{c.pattern}</span>
                   <span className={c.detected ? 'text-ok' : 'text-danger'}>
-                    {c.detected ? `✓ ${c.covered}/${c.movements}` : '✗ missed'}
+                    {c.detected ? `✓ ${c.covered}/${c.movements}` : '✗ não detectado'}
                   </span>
                 </div>
               ))}
@@ -111,14 +111,14 @@ export default function Evaluation() {
 
         <div className="bg-panel border border-edge rounded-xl p-4">
           <h3 className="text-sm font-semibold text-slate-300 mb-3">
-            Benign controls <span className="text-slate-500 font-normal">(intended FPs — triage demo material)</span>
+            Controles benignos <span className="text-slate-500 font-normal">(FPs intencionais — material de triagem)</span>
           </h3>
           <div className="space-y-1 max-h-64 overflow-y-auto">
             {controls.map((c) => (
               <div key={c.case_id} className="flex items-center justify-between text-xs font-mono py-1 border-b border-edge/40">
                 <span className="text-teal">{c.case_id.slice(0, 16)}</span>
                 <span className="text-slate-500">{c.pattern}</span>
-                <span className="text-warn">{c.covered}/{c.movements} covered</span>
+                <span className="text-warn">{c.covered}/{c.movements} cobertas</span>
               </div>
             ))}
           </div>

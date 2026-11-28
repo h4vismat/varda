@@ -20,7 +20,7 @@ export default function NavRail() {
           }
         >
           <LayoutDashboard size={18} />
-          Home
+          Início
         </NavLink>
         <NavLink
           to="/alerts"
@@ -29,7 +29,7 @@ export default function NavRail() {
           }
         >
           <ListFilter size={18} />
-          Alerts
+          Alertas
         </NavLink>
         <NavLink
           to="/evaluation"
@@ -38,7 +38,7 @@ export default function NavRail() {
           }
         >
           <Gauge size={18} />
-          Eval
+          Avaliação
         </NavLink>
       </div>
       <div className="mt-auto px-2 py-3 text-center text-[9px] text-slate-600 leading-tight">

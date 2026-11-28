@@ -17,7 +17,7 @@ export function ErrorState({ error, retry }: { error: string; retry: () => void 
         onClick={retry}
         className="text-xs border border-edge rounded-lg px-4 py-1.5 text-slate-300 hover:border-accent/60"
       >
-        Retry
+        Tentar novamente
       </button>
     </div>
   )

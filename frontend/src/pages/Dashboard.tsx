@@ -6,9 +6,9 @@ import { ErrorState, Skeleton } from '../components/States'
 import { brl, fmtDate, patternTitle } from '../lib/format'
 
 const SEV = [
-  { key: 'high', label: 'High', cls: 'text-danger', bar: 'bg-danger' },
-  { key: 'medium', label: 'Medium', cls: 'text-warn', bar: 'bg-warn' },
-  { key: 'low', label: 'Low', cls: 'text-ok', bar: 'bg-ok' },
+  { key: 'high', label: 'Alta', cls: 'text-danger', bar: 'bg-danger' },
+  { key: 'medium', label: 'Média', cls: 'text-warn', bar: 'bg-warn' },
+  { key: 'low', label: 'Baixa', cls: 'text-ok', bar: 'bg-ok' },
 ]
 
 function StatCard({ label, value, sub }: { label: string; value: string; sub?: string }) {
@@ -27,7 +27,7 @@ export default function Dashboard() {
 
   const load = () => {
     setError('')
-    getStats().then(setStats).catch((e) => setError(`Couldn't load stats — is the API up on :8000? (${e})`))
+    getStats().then(setStats).catch((e) => setError(`Não foi possível carregar as estatísticas — a API está no ar em :8000? (${e})`))
   }
   useEffect(load, [])
 
@@ -40,25 +40,24 @@ export default function Dashboard() {
     <div className="max-w-6xl mx-auto px-8 py-7 space-y-8">
       <header>
         <h1 className="font-serif text-3xl font-light tracking-tight text-slate-100">
-          Fraud Pattern Monitor
+          Monitor de Padrões de Fraude
         </h1>
         <p className="text-sm text-slate-500 mt-1">
-          {fmtDate(stats.first_settled_at)} → {fmtDate(stats.last_settled_at)} · watching for
-          money-mule and laundering typologies
+          {fmtDate(stats.first_settled_at)} → {fmtDate(stats.last_settled_at)} · monitorando tipologias de mulas e lavagem de dinheiro
         </p>
       </header>
 
       <section className="grid grid-cols-5 gap-3">
-        <StatCard label="Parties" value={stats.parties.toLocaleString()} />
-        <StatCard label="Accounts" value={stats.accounts.toLocaleString()} />
-        <StatCard label="Movements" value={stats.movements.toLocaleString()} />
+        <StatCard label="Partes" value={stats.parties.toLocaleString()} />
+        <StatCard label="Contas" value={stats.accounts.toLocaleString()} />
+        <StatCard label="Movimentações" value={stats.movements.toLocaleString()} />
         <StatCard label="Volume" value={brl(stats.volume_minor)} />
-        <StatCard label="Open alerts" value={String(stats.alerts)} sub="across all patterns" />
+        <StatCard label="Alertas abertos" value={String(stats.alerts)} sub="em todos os padrões" />
       </section>
 
       <section>
         <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400 mb-3">
-          Monitored fraud patterns
+          Padrões de fraude monitorados
         </h2>
         <div className="grid grid-cols-3 gap-3">
           {stats.patterns.map((p) => (
@@ -80,7 +79,7 @@ export default function Dashboard() {
               )}
               <p className="text-xs text-slate-500 mt-2 leading-relaxed">{p.description}</p>
               <div className="text-[11px] text-slate-400 mt-3">
-                Flagged volume <span className="text-slate-200 font-medium">{brl(p.total_minor)}</span>
+                Volume sinalizado <span className="text-slate-200 font-medium">{brl(p.total_minor)}</span>
               </div>
             </Link>
           ))}
@@ -89,7 +88,7 @@ export default function Dashboard() {
 
       <section className="grid grid-cols-2 gap-3">
         <div className="bg-panel border border-edge rounded-xl p-4">
-          <h3 className="text-sm font-semibold text-slate-300 mb-3">Alerts by severity</h3>
+          <h3 className="text-sm font-semibold text-slate-300 mb-3">Alertas por severidade</h3>
           <div className="space-y-2.5">
             {SEV.map(({ key, label, cls, bar }) => {
               const n = stats.severity[key] ?? 0
@@ -110,7 +109,7 @@ export default function Dashboard() {
         </div>
 
         <div className="bg-panel border border-edge rounded-xl p-4">
-          <h3 className="text-sm font-semibold text-slate-300 mb-3">Alerts by pattern</h3>
+          <h3 className="text-sm font-semibold text-slate-300 mb-3">Alertas por padrão</h3>
           <ResponsiveContainer width="100%" height={140}>
             <BarChart data={stats.patterns} margin={{ top: 0, right: 0, bottom: 0, left: -20 }}>
               <XAxis

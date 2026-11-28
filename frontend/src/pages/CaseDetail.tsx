@@ -17,9 +17,9 @@ import {
 } from '../api'
 import { useChat } from '../chat/ChatContext'
 import { ErrorState, Skeleton } from '../components/States'
-import { brl, fmtDateTime, patternTitle, shortId } from '../lib/format'
+import { brl, fmtDateTime, patternTitle, severityLabel, shortId, verdictLabel } from '../lib/format'
 
-const TABS = ['Network', 'Evidence', 'Parties', 'Timeline', 'Assessments', 'Notes'] as const
+const TABS = ['Rede', 'Evidências', 'Envolvidos', 'Linha do tempo', 'Avaliações', 'Notas'] as const
 
 const VERDICT_ICON: Record<string, string> = {
   escalate: '🚨',
@@ -36,7 +36,7 @@ function SeverityBadge({ sev }: { sev: string }) {
         : 'text-ok border-ok/40 bg-ok/10'
   return (
     <span className={`text-[11px] font-semibold uppercase tracking-wider border rounded px-2 py-0.5 ${cls}`}>
-      {sev}
+      {severityLabel(sev)}
     </span>
   )
 }
@@ -44,7 +44,7 @@ function SeverityBadge({ sev }: { sev: string }) {
 export default function CaseDetail() {
   const { id } = useParams<{ id: string }>()
   const [detail, setDetail] = useState<AlertDetail | null>(null)
-  const [tab, setTab] = useState<(typeof TABS)[number]>('Network')
+  const [tab, setTab] = useState<(typeof TABS)[number]>('Rede')
   const [sar, setSar] = useState('')
   const [sarSteps, setSarSteps] = useState<string[]>([])
   const [sarRunning, setSarRunning] = useState(false)
@@ -66,7 +66,7 @@ export default function CaseDetail() {
     setError('')
     return getAlert(id)
       .then(setDetail)
-      .catch(() => setError(`Couldn't load alert ${id} — gone or API down.`))
+      .catch(() => setError(`Não foi possível carregar o alerta ${id} — removido ou API fora do ar.`))
   }
   useEffect(() => {
     setSar('')
@@ -232,7 +232,7 @@ export default function CaseDetail() {
     if (!id || verdictBusy) return
     setVerdictBusy(true)
     try {
-      await addAssessment(id, v, 'manual override via queue')
+      await addAssessment(id, v, 'veredito manual via fila')
       await load()
     } finally {
       setVerdictBusy(false)
@@ -257,7 +257,7 @@ export default function CaseDetail() {
       await addNote(id, body, noteAuthor.trim() || undefined)
       setNoteText('')
       await load()
-      setTab('Notes')
+      setTab('Notas')
     } finally {
       setNoteSaving(false)
     }
@@ -269,7 +269,7 @@ export default function CaseDetail() {
     setSar('')
     setSarSteps([])
     for await (const ev of chat(
-      [{ role: 'user', content: `Generate a SAR report for alert ${id}.` }],
+      [{ role: 'user', content: `Gere um relatório SAR para o alerta ${id}.` }],
       { alertId: id, sar: true },
     )) {
       if (ev.type === 'tool_call') setSarSteps((s) => [...s, `◈ ${ev.name}`])
@@ -297,7 +297,7 @@ export default function CaseDetail() {
   return (
     <div className="max-w-6xl mx-auto px-8 py-7 space-y-5">
       <div className="text-xs text-slate-500">
-        <Link to="/alerts" className="hover:text-accent">← Alerts</Link>
+        <Link to="/alerts" className="hover:text-accent">← Alertas</Link>
       </div>
 
       <header className="flex items-start justify-between gap-4">
@@ -307,7 +307,7 @@ export default function CaseDetail() {
             <SeverityBadge sev={alert.severity} />
             {alert.latest_verdict && (
               <span className="text-xs text-slate-400">
-                {VERDICT_ICON[alert.latest_verdict]} assessed {fmtDateTime(alert.assessed_at ?? '')}
+                {VERDICT_ICON[alert.latest_verdict]} avaliado em {fmtDateTime(alert.assessed_at ?? '')}
               </span>
             )}
           </div>
@@ -319,12 +319,12 @@ export default function CaseDetail() {
           )}
           <div className="flex items-center gap-2 mt-3">
             <button
-              onClick={() => chatSend('Assess this alert — escalate or dismiss?')}
+              onClick={() => chatSend('Avalie este alerta — escalar ou descartar?')}
               className="text-xs bg-accent text-ink font-semibold rounded-lg px-3 py-1.5 hover:bg-amber-300 transition-colors"
             >
-              Assess this alert
+              Avaliar este alerta
             </button>
-            <span className="text-[11px] text-slate-500">manual verdict:</span>
+            <span className="text-[11px] text-slate-500">veredito manual:</span>
             {(['escalate', 'dismiss', 'inconclusive'] as const).map((v) => (
               <button
                 key={v}
@@ -338,7 +338,7 @@ export default function CaseDetail() {
                       : 'border-warn/40 text-warn hover:bg-warn/10'
                 }`}
               >
-                {VERDICT_ICON[v]} {v}
+                {VERDICT_ICON[v]} {verdictLabel(v)}
               </button>
             ))}
           </div>
@@ -346,9 +346,9 @@ export default function CaseDetail() {
         <div className="grid grid-cols-4 gap-2 text-right shrink-0">
           {[
             ['Score', alert.score?.toFixed(2) ?? '—'],
-            ['Evidence', String(alert.n_movements)],
+            ['Evidências', String(alert.n_movements)],
             ['Volume', brl(alert.total_amount_minor)],
-            ['Accounts', String(alert.n_accounts)],
+            ['Contas', String(alert.n_accounts)],
           ].map(([k, v]) => (
             <div key={k} className="bg-panel border border-edge rounded-lg px-3 py-2">
               <div className="text-[10px] uppercase tracking-wider text-slate-500">{k}</div>
@@ -364,7 +364,7 @@ export default function CaseDetail() {
         </div>
       )}
       <div className="text-xs text-slate-500 font-mono">
-        window {fmtDateTime(alert.window_start ?? '')} → {fmtDateTime(alert.window_end ?? '')}
+        janela {fmtDateTime(alert.window_start ?? '')} → {fmtDateTime(alert.window_end ?? '')}
         {alert.primary_account_id && <> · hub <span className="text-danger">{shortId(alert.primary_account_id)}</span></>}
       </div>
 
@@ -378,17 +378,17 @@ export default function CaseDetail() {
             }`}
           >
             {t}
-            {t === 'Assessments' && detail.assessments.length > 0 && (
+            {t === 'Avaliações' && detail.assessments.length > 0 && (
               <span className="ml-1.5 text-[10px] text-slate-400">({detail.assessments.length})</span>
             )}
-            {t === 'Notes' && detail.notes.length > 0 && (
+            {t === 'Notas' && detail.notes.length > 0 && (
               <span className="ml-1.5 text-[10px] text-slate-400">({detail.notes.length})</span>
             )}
           </button>
         ))}
       </div>
 
-      {tab === 'Network' && (
+      {tab === 'Rede' && (
         <div ref={graphRef} className="relative bg-panel border border-edge rounded-xl overflow-hidden">
           <ForceGraph2D
             width={graphSize.w}
@@ -415,8 +415,8 @@ export default function CaseDetail() {
             cooldownTicks={120}
           />
           <div className="px-4 py-2 text-[11px] text-slate-500 border-t border-edge">
-            Red = suspected hub · node colors group accounts by party · click a node for details ·
-            edge width ∝ amount
+            Vermelho = hub suspeito · cores agrupam contas por parte · clique num nó para detalhes ·
+            espessura da aresta ∝ valor
           </div>
 
           {selectedAcct && (
@@ -434,24 +434,24 @@ export default function CaseDetail() {
                 </button>
               </div>
               {!acctDetail ? (
-                <div className="text-xs text-slate-500 mt-4 pulse-dot">● loading account…</div>
+                <div className="text-xs text-slate-500 mt-4 pulse-dot">● carregando conta…</div>
               ) : (
                 <div className="mt-3 space-y-3">
                   <div className="grid grid-cols-2 gap-2 text-center">
                     <div className="bg-panel rounded-lg px-2 py-2">
-                      <div className="text-[10px] uppercase text-slate-500">Sent</div>
+                      <div className="text-[10px] uppercase text-slate-500">Enviado</div>
                       <div className="text-sm text-slate-100">{acctDetail.sent_count}×</div>
                       <div className="text-[11px] text-slate-400">{brl(acctDetail.sent_total_minor)}</div>
                     </div>
                     <div className="bg-panel rounded-lg px-2 py-2">
-                      <div className="text-[10px] uppercase text-slate-500">Received</div>
+                      <div className="text-[10px] uppercase text-slate-500">Recebido</div>
                       <div className="text-sm text-slate-100">{acctDetail.received_count}×</div>
                       <div className="text-[11px] text-slate-400">{brl(acctDetail.received_total_minor)}</div>
                     </div>
                   </div>
                   <div className="text-xs text-slate-400 space-y-1">
                     <div>
-                      party <span className="font-mono text-slate-300">{shortId(acctDetail.party_id, 18)}</span>
+                      parte <span className="font-mono text-slate-300">{shortId(acctDetail.party_id, 18)}</span>
                     </div>
                     <div>
                       {acctDetail.tax_number_type}{' '}
@@ -461,7 +461,7 @@ export default function CaseDetail() {
                   </div>
                   <div>
                     <div className="text-[10px] uppercase tracking-wider text-slate-500 mb-1.5">
-                      Top counterparties
+                      Principais contrapartes
                     </div>
                     <div className="space-y-1">
                       {acctDetail.top_counterparties.slice(0, 6).map((c) => (
@@ -479,13 +479,13 @@ export default function CaseDetail() {
                       onClick={expandNode}
                       className="text-xs border border-teal/40 text-teal rounded-lg px-3 py-1.5 hover:bg-teal/10 transition-colors"
                     >
-                      Expand flows into graph ({acctDetail.recent_movements.length} recent)
+                      Expandir fluxos no grafo ({acctDetail.recent_movements.length} recentes)
                     </button>
                     <button
                       onClick={() => navigate(`/alerts?account=${selectedAcct}`)}
                       className="text-xs border border-edge text-slate-300 rounded-lg px-3 py-1.5 hover:border-accent/60 transition-colors"
                     >
-                      Filter queue to this account →
+                      Filtrar fila por esta conta →
                     </button>
                   </div>
                 </div>
@@ -495,16 +495,16 @@ export default function CaseDetail() {
         </div>
       )}
 
-      {tab === 'Evidence' && (
+      {tab === 'Evidências' && (
         <div className="bg-panel border border-edge rounded-xl overflow-hidden">
           <table className="w-full text-sm">
             <thead>
               <tr className="text-[10px] uppercase tracking-wider text-slate-500 border-b border-edge">
-                <th className="text-left px-4 py-2.5 font-medium">Movement</th>
-                <th className="text-left px-4 py-2.5 font-medium">Source</th>
-                <th className="text-left px-4 py-2.5 font-medium">Destination</th>
-                <th className="text-right px-4 py-2.5 font-medium">Amount</th>
-                <th className="text-left px-4 py-2.5 font-medium">Settled</th>
+                <th className="text-left px-4 py-2.5 font-medium">Movimentação</th>
+                <th className="text-left px-4 py-2.5 font-medium">Origem</th>
+                <th className="text-left px-4 py-2.5 font-medium">Destino</th>
+                <th className="text-right px-4 py-2.5 font-medium">Valor</th>
+                <th className="text-left px-4 py-2.5 font-medium">Liquidada em</th>
               </tr>
             </thead>
             <tbody>
@@ -522,15 +522,15 @@ export default function CaseDetail() {
         </div>
       )}
 
-      {tab === 'Parties' && (
+      {tab === 'Envolvidos' && (
         <div className="bg-panel border border-edge rounded-xl overflow-hidden">
           <table className="w-full text-sm">
             <thead>
               <tr className="text-[10px] uppercase tracking-wider text-slate-500 border-b border-edge">
-                <th className="text-left px-4 py-2.5 font-medium">Account</th>
-                <th className="text-left px-4 py-2.5 font-medium">Type</th>
-                <th className="text-left px-4 py-2.5 font-medium">Party</th>
-                <th className="text-left px-4 py-2.5 font-medium">Tax ID</th>
+                <th className="text-left px-4 py-2.5 font-medium">Conta</th>
+                <th className="text-left px-4 py-2.5 font-medium">Tipo</th>
+                <th className="text-left px-4 py-2.5 font-medium">Parte</th>
+                <th className="text-left px-4 py-2.5 font-medium">CPF/CNPJ</th>
               </tr>
             </thead>
             <tbody>
@@ -549,7 +549,7 @@ export default function CaseDetail() {
         </div>
       )}
 
-      {tab === 'Timeline' && (
+      {tab === 'Linha do tempo' && (
         <div className="bg-panel border border-edge rounded-xl p-4">
           <ResponsiveContainer width="100%" height={300}>
             <ScatterChart margin={{ top: 10, right: 20, bottom: 10, left: 10 }}>
@@ -580,25 +580,25 @@ export default function CaseDetail() {
         </div>
       )}
 
-      {tab === 'Assessments' && (
+      {tab === 'Avaliações' && (
         <div className="space-y-3">
           {detail.assessments.length === 0 && (
             <div className="text-sm text-slate-500 bg-panel border border-edge rounded-xl p-6 text-center">
-              No assessments yet — ask the investigator in the sidebar or generate a SAR report.
+              Nenhuma avaliação ainda — pergunte ao investigador na barra lateral ou gere um relatório SAR.
             </div>
           )}
           {detail.assessments.map((a) => (
             <div key={a.assessment_id} className="bg-panel border border-edge rounded-xl p-4">
               <div className="flex items-center gap-2">
                 <span>{VERDICT_ICON[a.verdict]}</span>
-                <span className="font-semibold text-slate-100 capitalize">{a.verdict}</span>
+                <span className="font-semibold text-slate-100 capitalize">{verdictLabel(a.verdict)}</span>
                 {a.typology && <span className="text-[11px] font-mono text-teal">{a.typology}</span>}
                 <span className="ml-auto text-[11px] text-slate-500 font-mono">{fmtDateTime(a.created_at)}</span>
               </div>
               {a.rationale && <p className="text-sm text-slate-300 mt-2">{a.rationale}</p>}
               {a.report_md && (
                 <details className="mt-2">
-                  <summary className="text-xs text-accent cursor-pointer">SAR report</summary>
+                  <summary className="text-xs text-accent cursor-pointer">Relatório SAR</summary>
                   <div className="prose-sm prose-invert max-w-none mt-2 text-sm text-slate-300">
                     <Markdown remarkPlugins={[remarkGfm]}>{a.report_md}</Markdown>
                   </div>
@@ -609,18 +609,18 @@ export default function CaseDetail() {
         </div>
       )}
 
-      {tab === 'Notes' && (
+      {tab === 'Notas' && (
         <div className="space-y-3">
           {detail.notes.length === 0 && (
             <div className="text-sm text-slate-500 bg-panel border border-edge rounded-xl p-6 text-center">
-              No notes yet — add the first one below.
+              Nenhuma nota ainda — adicione a primeira abaixo.
             </div>
           )}
           {detail.notes.map((n) => (
             <div key={n.note_id} className="bg-panel border border-edge rounded-xl px-4 py-3">
               <p className="text-sm text-slate-200 whitespace-pre-wrap">{n.body}</p>
               <div className="text-[11px] text-slate-500 font-mono mt-2">
-                {n.author || 'analyst'} · {fmtDateTime(n.created_at)}
+                {n.author || 'analista'} · {fmtDateTime(n.created_at)}
               </div>
             </div>
           ))}
@@ -629,14 +629,14 @@ export default function CaseDetail() {
               value={noteText}
               onChange={(e) => setNoteText(e.target.value)}
               rows={3}
-              placeholder="Add an analyst note…"
+              placeholder="Escreva uma nota de analista…"
               className="w-full bg-panel-2 border border-edge rounded-lg px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-accent/60 resize-y"
             />
             <div className="flex gap-2">
               <input
                 value={noteAuthor}
                 onChange={(e) => setNoteAuthor(e.target.value)}
-                placeholder="author (optional)"
+                placeholder="autor (opcional)"
                 className="flex-1 bg-panel-2 border border-edge rounded-lg px-3 py-1.5 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-accent/60"
               />
               <button
@@ -644,7 +644,7 @@ export default function CaseDetail() {
                 disabled={noteSaving || !noteText.trim()}
                 className="bg-accent text-ink font-semibold text-sm rounded-lg px-4 py-1.5 disabled:opacity-40 hover:bg-amber-300 transition-colors"
               >
-                {noteSaving ? 'Saving…' : 'Add note'}
+                {noteSaving ? 'Salvando…' : 'Adicionar nota'}
               </button>
             </div>
           </div>
@@ -653,7 +653,7 @@ export default function CaseDetail() {
 
       <section className="bg-panel border border-edge rounded-xl p-4">
         <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-semibold text-slate-200">SAR report</h3>
+          <h3 className="text-sm font-semibold text-slate-200">Relatório SAR</h3>
           <div className="flex gap-2">
             {sar && (
               <button
@@ -668,7 +668,7 @@ export default function CaseDetail() {
               disabled={sarRunning}
               className="text-xs bg-accent text-ink font-semibold rounded-lg px-4 py-1.5 disabled:opacity-40 hover:bg-amber-300 transition-colors"
             >
-              {sarRunning ? 'Investigating…' : 'Generate SAR report'}
+              {sarRunning ? 'Investigando…' : 'Gerar relatório SAR'}
             </button>
           </div>
         </div>
@@ -686,8 +686,8 @@ export default function CaseDetail() {
         )}
         {!sar && !sarRunning && (
           <p className="text-xs text-slate-500">
-            Generates a SAR-style narrative (typology, parties, timeline, amounts, action) and
-            persists it as an assessment on this alert.
+            Gera uma narrativa estilo SAR (tipologia, partes, linha do tempo, valores, ação) e a
+            persiste como avaliação neste alerta.
           </p>
         )}
       </section>

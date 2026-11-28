@@ -22,7 +22,7 @@ def _summarize_result(result_json: str, limit: int = 600) -> str:
         return result_json[:limit]
     for key in ("movements", "evidence_movements", "alerts", "accounts", "rows"):
         if key in data and isinstance(data[key], list):
-            data[key] = f"{len(data[key])} rows"
+            data[key] = f"{len(data[key])} linhas"
     text = json.dumps(data, default=str)
     return text if len(text) <= limit else text[:limit] + "…"
 
@@ -38,7 +38,7 @@ def _render_message(msg: dict) -> None:
                     with st.expander(f"🔎 {ev['name']}({_fmt_args(ev['args'])})"):
                         st.json(ev["args"])
                 elif ev["type"] == "tool_result":
-                    with st.expander(f"📄 {ev['name']} result"):
+                    with st.expander(f"📄 {ev['name']} resultado"):
                         st.code(_summarize_result(ev["result"]), language="json")
                 elif ev["type"] == "error":
                     st.error(ev["text"])
@@ -52,15 +52,15 @@ def _fmt_args(args: dict) -> str:
 def render_sidebar_chat(alert_id: str | None = None) -> None:
     """Call at the end of every page to attach the investigation chat."""
     with st.sidebar:
-        st.header("💬 Investigate")
+        st.header("💬 Investigar")
         if alert_id:
-            st.caption(f"Scoped to alert `{alert_id}`")
+            st.caption(f"Escopo: alerta `{alert_id}`")
         else:
-            st.caption("Ask anything about the dataset or alerts.")
+            st.caption("Pergunte qualquer coisa sobre o dataset ou os alertas.")
 
         api_key = os.environ.get("OPENAI_API_KEY")
         if not api_key:
-            st.warning("Set `OPENAI_API_KEY` in `.env` to enable the investigator.")
+            st.warning("Defina `OPENAI_API_KEY` no `.env` para ativar o investigador.")
             return
 
         key = f"chat_{alert_id or 'global'}"
@@ -71,7 +71,7 @@ def render_sidebar_chat(alert_id: str | None = None) -> None:
         for msg in history:
             _render_message(msg)
 
-        prompt = st.chat_input("Ask the investigator…", key=f"{key}_input")
+        prompt = st.chat_input("Pergunte ao investigador…", key=f"{key}_input")
         if not prompt:
             return
 
@@ -95,7 +95,7 @@ def render_sidebar_chat(alert_id: str | None = None) -> None:
                     with st.expander(f"🔎 {ev['name']}({_fmt_args(ev['args'])})"):
                         st.json(ev["args"])
                 elif ev["type"] == "tool_result":
-                    with st.expander(f"📄 {ev['name']} result"):
+                    with st.expander(f"📄 {ev['name']} resultado"):
                         st.code(_summarize_result(ev["result"]), language="json")
                 elif ev["type"] == "error":
                     st.error(ev["text"])

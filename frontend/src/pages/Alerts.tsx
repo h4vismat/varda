@@ -4,7 +4,7 @@ import { getAlerts, type Alert, type Verdict } from '../api'
 import { MessageSquare } from 'lucide-react'
 import { useChat } from '../chat/ChatContext'
 import { ErrorState, Skeleton } from '../components/States'
-import { brl, fmtDateTime, patternTitle, severityDot, shortId } from '../lib/format'
+import { brl, fmtDateTime, patternTitle, severityDot, severityLabel, shortId, verdictLabel } from '../lib/format'
 
 const PATTERNS = [
   'fan_in',
@@ -26,7 +26,7 @@ function VerdictBadge({ verdict }: { verdict: Verdict | null }) {
   if (!verdict) return <span className="text-slate-600 text-xs">—</span>
   return (
     <span className={`text-[10px] font-semibold uppercase tracking-wider border rounded px-1.5 py-0.5 ${VERDICT_STYLE[verdict]}`}>
-      {verdict}
+      {verdictLabel(verdict)}
     </span>
   )
 }
@@ -52,7 +52,7 @@ export default function Alerts() {
       setError('')
       getAlerts({ pattern, severity, account, verdict })
         .then(setAlerts)
-        .catch((e) => setError(`Couldn't load alerts — is the API up on :8000? (${e})`))
+        .catch((e) => setError(`Não foi possível carregar os alertas — a API está no ar em :8000? (${e})`))
     }, 150)
     return () => clearTimeout(t)
   }, [pattern, severity, account, verdict, tick])
@@ -72,42 +72,42 @@ export default function Alerts() {
     <div className="max-w-6xl mx-auto px-8 py-7">
       <header className="flex items-end justify-between mb-5">
         <div>
-          <h1 className="font-serif text-2xl font-light text-slate-100">Alerts queue</h1>
+          <h1 className="font-serif text-2xl font-light text-slate-100">Fila de alertas</h1>
           <p className="text-sm text-slate-500 mt-1">
-            {alerts ? `${alerts.length} alerts` : 'Loading…'} · sorted by score
+            {alerts ? `${alerts.length} alertas` : 'Carregando…'} · ordenados por score
             {alerts && verdict === '' && (
               <button
                 onClick={() => setParam('verdict', 'unassessed')}
                 className="ml-2 text-[11px] border border-warn/40 text-warn bg-warn/10 rounded px-1.5 py-0.5 hover:bg-warn/20"
               >
-                {unassessed} unassessed
+                {unassessed} não avaliados
               </button>
             )}
           </p>
         </div>
         <div className="flex gap-2">
           <select className={select} value={pattern} onChange={(e) => setParam('pattern', e.target.value)}>
-            <option value="">All patterns</option>
+            <option value="">Todos os padrões</option>
             {PATTERNS.map((p) => (
               <option key={p} value={p}>{patternTitle(p)}</option>
             ))}
           </select>
           <select className={select} value={severity} onChange={(e) => setParam('severity', e.target.value)}>
-            <option value="">All severities</option>
-            <option value="high">High</option>
-            <option value="medium">Medium</option>
-            <option value="low">Low</option>
+            <option value="">Todas as severidades</option>
+            <option value="high">Alta</option>
+            <option value="medium">Média</option>
+            <option value="low">Baixa</option>
           </select>
           <select className={select} value={verdict} onChange={(e) => setParam('verdict', e.target.value)}>
-            <option value="">All verdicts</option>
-            <option value="unassessed">Unassessed</option>
-            <option value="escalate">Escalate</option>
-            <option value="dismiss">Dismiss</option>
-            <option value="inconclusive">Inconclusive</option>
+            <option value="">Todos os vereditos</option>
+            <option value="unassessed">Não avaliado</option>
+            <option value="escalate">Escalar</option>
+            <option value="dismiss">Descartar</option>
+            <option value="inconclusive">Inconclusivo</option>
           </select>
           <input
             className={`${select} font-mono w-48`}
-            placeholder="account id…"
+            placeholder="id da conta…"
             value={account}
             onChange={(e) => setParam('account', e.target.value)}
           />
@@ -118,14 +118,14 @@ export default function Alerts() {
         <table className="w-full text-sm">
           <thead>
             <tr className="text-[10px] uppercase tracking-wider text-slate-500 border-b border-edge">
-              <th className="text-left px-4 py-2.5 font-medium">Severity</th>
-              <th className="text-left px-4 py-2.5 font-medium">Pattern</th>
-              <th className="text-left px-4 py-2.5 font-medium">Alert</th>
+              <th className="text-left px-4 py-2.5 font-medium">Severidade</th>
+              <th className="text-left px-4 py-2.5 font-medium">Padrão</th>
+              <th className="text-left px-4 py-2.5 font-medium">Alerta</th>
               <th className="text-right px-4 py-2.5 font-medium">Score</th>
-              <th className="text-right px-4 py-2.5 font-medium">Evidence</th>
+              <th className="text-right px-4 py-2.5 font-medium">Evidências</th>
               <th className="text-right px-4 py-2.5 font-medium">Volume</th>
-              <th className="text-left px-4 py-2.5 font-medium">Window</th>
-              <th className="text-left px-4 py-2.5 font-medium">Verdict</th>
+              <th className="text-left px-4 py-2.5 font-medium">Janela</th>
+              <th className="text-left px-4 py-2.5 font-medium">Veredito</th>
               <th className="w-10" />
             </tr>
           </thead>
@@ -139,7 +139,7 @@ export default function Alerts() {
                 <td className="px-4 py-2.5">
                   <span className="flex items-center gap-2">
                     <span className={`w-2 h-2 rounded-full ${severityDot(a.severity)}`} />
-                    <span className="text-xs capitalize text-slate-400">{a.severity}</span>
+                    <span className="text-xs capitalize text-slate-400">{severityLabel(a.severity)}</span>
                   </span>
                 </td>
                 <td className="px-4 py-2.5 text-slate-200">{patternTitle(a.pattern)}</td>
@@ -155,7 +155,7 @@ export default function Alerts() {
                 <td className="px-4 py-2.5"><VerdictBadge verdict={a.latest_verdict} /></td>
                 <td className="pr-3 text-right">
                   <button
-                    title="Ask about this alert in chat"
+                    title="Perguntar sobre este alerta no chat"
                     onClick={(e) => {
                       e.stopPropagation()
                       setScope(a.alert_id)
@@ -170,7 +170,7 @@ export default function Alerts() {
           </tbody>
         </table>
         {alerts?.length === 0 && (
-          <div className="p-8 text-center text-sm text-slate-500">No alerts match these filters.</div>
+          <div className="p-8 text-center text-sm text-slate-500">Nenhum alerta corresponde aos filtros.</div>
         )}
       </div>
     </div>
