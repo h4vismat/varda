@@ -112,7 +112,7 @@ def resend_send(settings: dict[str, str], subject: str, body_md: str,
     if not to:
         return {"ok": False, "error": "nenhum destinatário informado"}
     payload = {
-        "from": settings.get("resend_from") or "Varda <onboarding@resend.dev>",
+        "from": settings.get("resend_from") or "Varda <investigacoes@varda.vilverin.com>",
         "to": [to],
         "subject": subject,
         "text": body_md,
