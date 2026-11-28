@@ -227,6 +227,26 @@ def auth_logout(request: Request):
     return resp
 
 
+@app.delete("/api/auth/account")
+def auth_delete_account(request: Request):
+    """Delete the signed-in user's account and all their data — imported
+    datasets, investigations, schedules, sessions. Shared rows (user_id
+    NULL, e.g. Slack-triggered investigations) are kept."""
+    conn = appdb.ensure_app_db()
+    try:
+        user = appdb.get_session_user(conn, auth.session_token(request))
+        if user is None:
+            raise HTTPException(401, "not signed in")
+        dataset_paths = appdb.delete_user(conn, user["user_id"])
+        conn.commit()
+    finally:
+        conn.close()
+    datasets.purge_dataset_dirs(dataset_paths)
+    resp = JSONResponse({"ok": True})
+    auth.clear_session_cookie(resp)
+    return resp
+
+
 class OnboardingRequest(BaseModel):
     mode: str                    # sandbox | sql
     name: str | None = None

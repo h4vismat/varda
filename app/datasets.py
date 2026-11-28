@@ -522,6 +522,17 @@ def activate_dataset(name: str, user_id: str | None = None) -> dict:
         conn.close()
 
 
+def purge_dataset_dirs(db_paths: list[str]) -> None:
+    """Remove on-disk dataset directories under DATASETS_DIR — post-commit,
+    after the registry rows are gone."""
+    for db_path in db_paths:
+        dir_path = Path(db_path).parent
+        if dir_path.is_dir() and DATASETS_DIR in dir_path.parents:
+            for p in sorted(dir_path.iterdir()):
+                p.unlink()
+            dir_path.rmdir()
+
+
 def delete_dataset(name: str, user_id: str | None = None) -> dict:
     conn = appdb.ensure_app_db()
     try:
@@ -543,11 +554,7 @@ def delete_dataset(name: str, user_id: str | None = None) -> dict:
         conn.commit()
     finally:
         conn.close()
-    dir_path = Path(row["path"]).parent
-    if dir_path.is_dir() and DATASETS_DIR in dir_path.parents:
-        for p in sorted(dir_path.iterdir()):
-            p.unlink()
-        dir_path.rmdir()
+    purge_dataset_dirs([row["path"]])
     return {"deleted": name}
 
 

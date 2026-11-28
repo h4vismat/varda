@@ -536,6 +536,8 @@ export const devLogin = () => post<{ ok: boolean }>('/api/auth/dev', {})
 
 export const logout = () => post<{ ok: boolean }>('/api/auth/logout', {})
 
+export const deleteAccount = () => post<{ ok: boolean }>('/api/auth/account', {}, 'DELETE')
+
 export const authStartUrl = (provider: string) => `/api/auth/${provider}/start`
 
 export type OnboardingBody =
