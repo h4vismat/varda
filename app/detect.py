@@ -47,13 +47,13 @@ SEVERITY_BY_PATTERN = {
 }
 
 TYPOLOGY_BY_PATTERN = {
-    "circular_flow": "layering — circular flow",
-    "rapid_pass_through": "layering — rapid movement of funds",
-    "multi_hop_chain": "layering — multi-hop transfer chain",
-    "scatter_gather": "layering — scatter-gather restructuring",
-    "fan_in": "collection — fan-in aggregation",
-    "fan_out": "distribution — fan-out dispersion",
-    "self_transfer": "layering — transfers between own accounts",
+    "circular_flow": "camadas — fluxo circular",
+    "rapid_pass_through": "camadas — repasse rápido de fundos",
+    "multi_hop_chain": "camadas — cadeia de transferências multi-hop",
+    "scatter_gather": "camadas — dispersão e convergência",
+    "fan_in": "coleta — agregação fan-in",
+    "fan_out": "distribuição — dispersão fan-out",
+    "self_transfer": "camadas — transferências entre contas próprias",
 }
 
 
@@ -63,6 +63,10 @@ def _ts(s: str) -> datetime:
 
 def _alert_id() -> str:
     return f"al_{uuid.uuid4().hex[:16]}"
+
+
+def _brl(v: float) -> str:
+    return "R$ " + f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
 def _emit(conn, pattern, primary_account_id, movs, score, summary):
@@ -127,9 +131,9 @@ def _fan(conn, movements, direction):
             score = min(1.0, n_peers / (2 * FAN_MIN_COUNTERPARTIES))
             _emit(
                 conn, f"fan_{direction}", hub, ev, score,
-                f"{n_peers} distinct counterparties "
-                f"{'into' if direction == 'in' else 'out of'} {hub} "
-                f"within {FAN_WINDOW}",
+                f"{n_peers} contrapartes distintas "
+                f"{'convergindo para' if direction == 'in' else 'a partir de'} {hub} "
+                f"em janela de {FAN_WINDOW}",
             )
             emitted += 1
     return emitted
@@ -177,8 +181,8 @@ def detect_circular(conn, movements):
         _emit(
             conn, "circular_flow", cycle[0]["source_account_id"], cycle,
             min(1.0, len(cycle) / CYCLE_MAX_LEN),
-            f"{len(cycle)}-hop cycle returning to origin, "
-            f"~BRL {total:,.2f} circulated",
+            f"ciclo de {len(cycle)} saltos retornando à origem, "
+            f"~{_brl(total)} circulados",
         )
     return len(found)
 
@@ -215,8 +219,8 @@ def detect_pass_through(conn, movements):
                 if PASS_MIN_RATIO <= ratio <= PASS_MAX_RATIO:
                     _emit(
                         conn, "rapid_pass_through", acct, [mi, mo], ratio,
-                        f"{acct} forwarded {ratio:.0%} of an incoming "
-                        f"BRL {ai/100:,.2f} within {dt}",
+                        f"{acct} repassou {ratio:.0%} de "
+                        f"{_brl(ai/100)} recebidos em {dt}",
                     )
                     emitted += 1
                     break  # one out-movement per in-movement
@@ -269,8 +273,8 @@ def detect_chains(conn, movements):
         _emit(
             conn, "multi_hop_chain", path[0]["source_account_id"], path,
             min(1.0, len(path) / 6),
-            f"{len(path)}-hop open chain over "
-            f"{len({p['destination_account_id'] for p in path})} accounts",
+            f"cadeia aberta de {len(path)} saltos por "
+            f"{len({p['destination_account_id'] for p in path})} contas",
         )
         emitted += 1
     return emitted
@@ -316,8 +320,8 @@ def detect_scatter_gather(conn, movements):
                 _emit(
                     conn, "scatter_gather", origin, ev,
                     min(1.0, len(pairs) / 8),
-                    f"{origin} scattered to {len(pairs)} intermediaries "
-                    f"gathering at {dst}",
+                    f"{origin} dispersou para {len(pairs)} intermediárias "
+                    f"convergindo em {dst}",
                 )
                 emitted += 1
                 dst_done = True
@@ -347,8 +351,8 @@ def detect_self_transfer(conn, movements):
         _emit(
             conn, "self_transfer", movs[0]["source_account_id"], movs,
             min(1.0, len(movs) / 3),
-            f"party {party} moved funds between its own accounts "
-            f"({len(movs)} transfer{'s' if len(movs) > 1 else ''})",
+            f"titular {party} movimentou fundos entre contas próprias "
+            f"({len(movs)} transferência{'s' if len(movs) > 1 else ''})",
         )
     return len(by_party)
 
