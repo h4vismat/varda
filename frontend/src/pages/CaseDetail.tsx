@@ -54,6 +54,7 @@ export default function CaseDetail() {
   const [verdictBusy, setVerdictBusy] = useState(false)
   const [error, setError] = useState('')
   const graphRef = useRef<HTMLDivElement>(null)
+  const fgRef = useRef<any>(null)
   const [graphSize, setGraphSize] = useState({ w: 700, h: 420 })
   const manualPos = useRef<Record<string, { fx: number; fy: number }>>({})
   const [animT, setAnimT] = useState(1)
@@ -104,19 +105,27 @@ export default function CaseDetail() {
 
   // entrance animation: staggered pop-in of nodes, then edges — once per alert
   useEffect(() => {
-    if (!detail || animatedFor.current === detail.alert.alert_id) return
-    animatedFor.current = detail.alert.alert_id
+    const alertId = detail?.alert.alert_id
+    if (!alertId || animatedFor.current === alertId) return
     manualPos.current = {}
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      animatedFor.current = alertId
+      return
+    }
+    let raf = 0
     setAnimT(0)
     const start = performance.now()
     const step = () => {
       const t = Math.min(1, (performance.now() - start) / 900)
       setAnimT(t)
-      if (t < 1) requestAnimationFrame(step)
+      if (t < 1) {
+        raf = requestAnimationFrame(step)
+      } else {
+        animatedFor.current = alertId
+      }
     }
-    const h = requestAnimationFrame(step)
-    return () => cancelAnimationFrame(h)
+    raf = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(raf)
   }, [detail])
 
   const graphData = useMemo(() => {
@@ -216,6 +225,16 @@ export default function CaseDetail() {
     return { nodes, links }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail, movements])
+
+  // auto-fit: keep the whole graph visible — instant fit on load, smooth refit after entrance/expand
+  useEffect(() => {
+    if (!detail || tab !== 'Rede') return
+    const fit = () => fgRef.current?.zoomToFit?.(350, 50)
+    const t1 = setTimeout(fit, 60)
+    const t2 = setTimeout(fit, 1000)
+    return () => { clearTimeout(t1); clearTimeout(t2) }
+  }, [detail, tab, graphData.nodes.length])
+
 
   // neighborhood of the selected node (for dimming the rest)
   const neighborSet = useMemo(() => {
@@ -413,6 +432,7 @@ export default function CaseDetail() {
       {tab === 'Rede' && (
         <div ref={graphRef} className="relative bg-white border border-edge rounded-xl overflow-hidden">
           <ForceGraph2D
+            ref={fgRef}
             width={graphSize.w}
             height={graphSize.h}
             graphData={graphData}
@@ -474,7 +494,7 @@ export default function CaseDetail() {
               manualPos.current[node.id] = { fx: node.x, fy: node.y }
             }}
             warmupTicks={80}
-            cooldownTicks={0}
+            cooldownTicks={1}
           />
           <div className="px-4 py-2 text-[11px] text-muted border-t border-edge">
             Vermelho = hub suspeito · azul = contas expandidas · nós mostram conta + parte ·
