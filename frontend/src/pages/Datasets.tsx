@@ -90,13 +90,9 @@ export default function Datasets() {
 
   const [name, setName] = useState('')
   const [movements, setMovements] = useState<File | null>(null)
-  const [accounts, setAccounts] = useState<File | null>(null)
-  const [parties, setParties] = useState<File | null>(null)
 
   const [dsn, setDsn] = useState('')
   const [qMovements, setQMovements] = useState('')
-  const [qAccounts, setQAccounts] = useState('')
-  const [qParties, setQParties] = useState('')
   const [connStatus, setConnStatus] = useState('')
 
   const [busy, setBusy] = useState(false)
@@ -121,12 +117,10 @@ export default function Datasets() {
     setError('')
     setNotice('')
     try {
-      const r = await importDataset(name.trim(), { movements, accounts, parties })
+      const r = await importDataset(name.trim(), movements)
       setNotice(noticeFor(r))
       setName('')
       setMovements(null)
-      setAccounts(null)
-      setParties(null)
       await reload()
     } catch (e) {
       setError(String(e))
@@ -141,11 +135,7 @@ export default function Datasets() {
     setError('')
     setNotice('')
     try {
-      const r = await importSqlDataset(name.trim(), dsn.trim(), {
-        movements: qMovements,
-        accounts: qAccounts.trim() || null,
-        parties: qParties.trim() || null,
-      })
+      const r = await importSqlDataset(name.trim(), dsn.trim(), qMovements.trim())
       setNotice(noticeFor(r))
       await reload()
     } catch (e) {
@@ -258,10 +248,8 @@ export default function Datasets() {
 
         {mode === 'csv' ? (
           <>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+            <div className="max-w-xs">
               <FilePicker label="movements.csv" required file={movements} onPick={setMovements} />
-              <FilePicker label="accounts.csv (opcional)" file={accounts} onPick={setAccounts} />
-              <FilePicker label="parties.csv (opcional)" file={parties} onPick={setParties} />
             </div>
             <div className="flex items-center gap-3">
               <button
@@ -272,7 +260,8 @@ export default function Datasets() {
                 {busy ? 'importando…' : 'Importar e ativar'}
               </button>
               <span className="text-[11px] text-muted">
-                Só movements.csv é obrigatório — contas e partes faltantes são derivadas dos endpoints.
+                Um único CSV — contas e partes são derivadas dos endpoints (ou das colunas de
+                enriquecimento).
               </span>
             </div>
           </>
@@ -290,25 +279,13 @@ export default function Datasets() {
                 placeholder="postgres://user:senha@host:5432/db  ·  mysql://…  ·  sqlite:///caminho.db"
               />
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="max-w-2xl">
               <QueryBox
                 label="query movements"
                 required
                 value={qMovements}
                 onChange={setQMovements}
                 placeholder={'SELECT id AS movement_id, src AS source_account_id,\n  dst AS destination_account_id, amount AS amount_minor,\n  currency, settled_at,\n  src_owner AS source_party_id, src_kind AS source_account_type,\n  dst_owner AS destination_party_id, dst_kind AS destination_account_type\n  FROM transactions'}
-              />
-              <QueryBox
-                label="query accounts (opcional)"
-                value={qAccounts}
-                onChange={setQAccounts}
-                placeholder={'SELECT id AS account_id, owner AS party_id,\n  kind AS account_type FROM accounts'}
-              />
-              <QueryBox
-                label="query parties (opcional)"
-                value={qParties}
-                onChange={setQParties}
-                placeholder={'SELECT id AS party_id, doc_type AS tax_number_type,\n  doc AS tax_number FROM owners'}
               />
             </div>
             <div className="flex items-center gap-3">
@@ -424,28 +401,25 @@ export default function Datasets() {
 
       <div className="text-[11px] text-muted leading-relaxed bg-surface border border-edge rounded-xl p-4 space-y-1.5">
         <div>
-          <span className="font-semibold text-ink">Contrato:</span> movements exige{' '}
+          <span className="font-semibold text-ink">Contrato:</span> uma única fonte de movements —
+          CSV ou query — com{' '}
           <code className="text-[10px]">
             movement_id, source_account_id, destination_account_id, amount_minor, currency,
             settled_at
-          </code>
-          . accounts opcional: <code className="text-[10px]">account_id, party_id, account_type</code>.
-          parties opcional:{' '}
-          <code className="text-[10px]">party_id, tax_number_type, tax_number</code>. Valem tanto
-          para colunas do CSV quanto para o resultado das queries (use <code className="text-[10px]">AS</code> para
-          renomear). Uma única fonte também pode trazer colunas de enriquecimento em movements —{' '}
+          </code>{' '}
+          (use <code className="text-[10px]">AS</code> para renomear). Colunas de enriquecimento
+          opcionais viram contas e partes reais:{' '}
           <code className="text-[10px]">
             source_party_id, destination_party_id, source_account_type,
             destination_account_type, source_party_tax_number_type, source_party_tax_number,
             destination_party_tax_number_type, destination_party_tax_number
-          </code>{' '}
-          — que viram contas e partes reais em vez de derivadas.
+          </code>
+          . O resto é derivado.
         </div>
         <div>
           <span className="font-semibold text-ink">Fonte SQL:</span> postgres://, mysql:// e
-          sqlite:/// — a query de movements é obrigatória; contas/partes faltantes são derivadas.
-          Credenciais ficam no servidor e são exibidas mascaradas. Ao trocar o dataset ativo,
-          monitoramentos recorrentes são desativados.
+          sqlite:/// — uma única query de movements; a query e o DSN ficam salvos (mascarados) para
+          refresh. Ao trocar o dataset ativo, monitoramentos recorrentes são desativados.
         </div>
       </div>
     </div>

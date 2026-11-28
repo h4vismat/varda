@@ -363,16 +363,9 @@ def api_datasets():
 async def api_import_dataset(
     name: str = Form(...),
     movements: UploadFile = File(...),
-    accounts: UploadFile | None = File(None),
-    parties: UploadFile | None = File(None),
 ):
-    files = {
-        "movements": await movements.read(),
-        "accounts": await accounts.read() if accounts and accounts.filename else None,
-        "parties": await parties.read() if parties and parties.filename else None,
-    }
     try:
-        return datasets.import_dataset(name, files)
+        return datasets.import_dataset(name, await movements.read())
     except ValueError as e:
         raise HTTPException(422, {"errors": e.args[0] if e.args else str(e)})
     except Exception as e:  # noqa: BLE001 — surface import failures, not a 500
@@ -382,13 +375,13 @@ async def api_import_dataset(
 class SqlImportRequest(BaseModel):
     name: str
     dsn: str
-    queries: dict[str, str | None]  # movements required; accounts/parties optional
+    query: str  # movements contract query; enrichment columns optional
 
 
 @app.post("/api/datasets/import-sql", status_code=201)
 def api_import_sql_dataset(req: SqlImportRequest):
     try:
-        return datasets.import_sql_dataset(req.name, req.dsn, req.queries)
+        return datasets.import_sql_dataset(req.name, req.dsn, req.query)
     except ValueError as e:
         raise HTTPException(422, {"errors": e.args[0] if e.args else str(e)})
 

@@ -341,13 +341,11 @@ export const getDatasets = () => get<{ datasets: Dataset[] }>('/api/datasets')
 
 export async function importDataset(
   name: string,
-  files: { movements: File; accounts?: File | null; parties?: File | null },
+  movements: File,
 ): Promise<ImportResult> {
   const fd = new FormData()
   fd.append('name', name)
-  fd.append('movements', files.movements)
-  if (files.accounts) fd.append('accounts', files.accounts)
-  if (files.parties) fd.append('parties', files.parties)
+  fd.append('movements', movements)
   const res = await fetch('/api/datasets/import', { method: 'POST', body: fd })
   if (!res.ok) {
     const body = await res.json().catch(() => null)
@@ -357,11 +355,8 @@ export async function importDataset(
   return res.json()
 }
 
-export const importSqlDataset = (name: string, dsn: string, queries: {
-  movements: string
-  accounts?: string | null
-  parties?: string | null
-}) => post<ImportResult>('/api/datasets/import-sql', { name, dsn, queries })
+export const importSqlDataset = (name: string, dsn: string, query: string) =>
+  post<ImportResult>('/api/datasets/import-sql', { name, dsn, query })
 
 export const testConnection = (dsn: string) =>
   post<{ ok: boolean }>('/api/datasets/test-connection', { dsn })
