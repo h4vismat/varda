@@ -35,3 +35,59 @@ export const verdictLabel = (v: string) =>
 
 export const severityLabel = (s: string) =>
   ({ high: 'alta', medium: 'média', low: 'baixa' })[s] ?? s
+
+// --- investigations ---
+
+export const invStatusPill = (s: string) =>
+  s === 'running'
+    ? 'text-blue border-blue/40 bg-blue-tint'
+    : s === 'completed'
+      ? 'text-ink border-ink/40 bg-white'
+      : s === 'failed'
+        ? 'text-red border-red/40 bg-red-tint'
+        : 'text-ink border-yellow bg-yellow-tint' // queued
+
+export const invStatusLabel = (s: string) =>
+  ({
+    queued: 'na fila',
+    running: 'em andamento',
+    completed: 'concluída',
+    failed: 'falhou',
+  })[s] ?? s
+
+export const hypStatusPill = (s: string) =>
+  s === 'supported'
+    ? 'text-red border-red/40 bg-red-tint'
+    : s === 'refuted'
+      ? 'text-ink border-ink/40 bg-white'
+      : 'text-ink border-yellow bg-yellow-tint' // proposed | inconclusive
+
+export const hypStatusLabel = (s: string) =>
+  ({
+    proposed: 'proposta',
+    supported: 'sustentada',
+    refuted: 'refutada',
+    inconclusive: 'inconclusiva',
+  })[s] ?? s
+
+export const triggerLabel = (s: string) =>
+  ({
+    manual: 'console',
+    slack: 'Slack',
+    teams: 'Teams',
+    api: 'API',
+    simulated: 'simulado',
+  })[s] ?? s
+
+export const channelLabel = (s: string) =>
+  ({ slack: 'Slack', teams: 'Teams', gmail: 'Gmail', simulated: 'simulado' })[s] ?? s
+
+export const deliveryStatusPill = (s: string) =>
+  s === 'sent'
+    ? 'text-ink border-ink/40 bg-white'
+    : s === 'simulated'
+      ? 'text-blue border-blue/40 bg-blue-tint'
+      : 'text-red border-red/40 bg-red-tint'
+
+export const deliveryStatusLabel = (s: string) =>
+  ({ sent: 'enviado', simulated: 'simulado', failed: 'falhou' })[s] ?? s

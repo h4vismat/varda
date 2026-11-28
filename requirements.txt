@@ -6,3 +6,5 @@ pyvis==0.3.2
 fastapi>=0.115
 uvicorn[standard]>=0.30
 python-dotenv>=1.0
+requests>=2.31
+websocket-client>=1.7
