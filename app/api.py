@@ -12,6 +12,7 @@ import sys
 import threading
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -24,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import appdb
 import db
-from integrations import mentions, notify, socket_mode
+from integrations import mentions, notify, scheduler, socket_mode
 from integrations import settings as integ
 from llm.agent import run as run_agent
 from llm import investigate
@@ -40,6 +41,10 @@ async def lifespan(_app):
         socket_mode.ensure_running()
     except Exception:
         pass  # websocket-client missing or tokens bad — HTTP hooks still work
+    try:
+        scheduler.ensure_running()
+    except Exception:
+        pass  # recurring investigations unavailable, but everything else works
     yield
 
 
@@ -302,6 +307,48 @@ def rerun_investigation(inv_id: str):
     return {"ok": True}
 
 
+# --- schedules (recurring investigations) ---
+
+@app.get("/api/schedules")
+def schedules():
+    conn = appdb.ensure_app_db()
+    try:
+        return appdb.list_schedules(conn)
+    finally:
+        conn.close()
+
+
+@app.post("/api/schedules/{sched_id}/cancel")
+def cancel_schedule(sched_id: str):
+    conn = appdb.ensure_app_db()
+    sched = appdb.get_schedule(conn, sched_id)
+    if not sched:
+        conn.close()
+        raise HTTPException(404, "schedule not found")
+    appdb.update_schedule(conn, sched_id, enabled=0)
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@app.post("/api/schedules/{sched_id}/run")
+def run_schedule_now(sched_id: str):
+    conn = appdb.ensure_app_db()
+    sched = appdb.get_schedule(conn, sched_id)
+    if not sched:
+        conn.close()
+        raise HTTPException(404, "schedule not found")
+    if not sched["enabled"]:
+        conn.close()
+        raise HTTPException(409, "schedule is cancelled")
+    appdb.update_schedule(
+        conn, sched_id,
+        next_run_at=mentions._iso(datetime.now(timezone.utc)))
+    conn.commit()
+    conn.close()
+    return {"ok": True, "launched": scheduler.run_due()}
+
+
 # --- reports + delivery ---
 
 @app.get("/api/reports/{report_id}")
@@ -356,7 +403,7 @@ def get_integrations():
     try:
         return {
             "settings": integ.public_view(appdb.all_settings(conn)),
-            "runtime": socket_mode.status(),
+            "runtime": {**socket_mode.status(), **scheduler.status()},
         }
     finally:
         conn.close()
@@ -372,7 +419,7 @@ def update_integrations(updates: dict[str, str]):
         return {
             "updated": written,
             "settings": integ.public_view(appdb.all_settings(conn)),
-            "runtime": socket_mode.status(),
+            "runtime": {**socket_mode.status(), **scheduler.status()},
         }
     finally:
         conn.close()
@@ -404,7 +451,7 @@ def _handle_slack_event(event: dict):
             requester={
                 "user": event.get("user"),
                 "channel": event.get("channel"),
-                "deliver_to": {"channel": event.get("channel")},
+                "deliver_to": {"kind": "slack", "channel": event.get("channel")},
             },
         )
         notify.slack_post_message(settings, result["reply"],
@@ -477,7 +524,7 @@ async def teams_hook(request: Request):
         requester={
             "user": (payload.get("from") or {}).get("name"),
             "channel": (payload.get("channelData") or {}).get("channel", {}).get("id"),
-            "deliver_to": {"webhook": None},  # falls back to teams_incoming_webhook
+            "deliver_to": {"kind": "teams", "webhook": None},  # falls back to teams_incoming_webhook
         },
     )
     return {"type": "message", "text": result["reply"]}

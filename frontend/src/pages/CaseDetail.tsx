@@ -336,12 +336,12 @@ export default function CaseDetail() {
           </div>
         </div>
         <div className="grid grid-cols-4 gap-2 text-right shrink-0">
-          {[
+          {([
             ['Score', alert.score?.toFixed(2) ?? '—'],
             ['Evidências', String(alert.n_movements)],
             ['Volume', <Money key="v" minor={alert.total_amount_minor} />],
             ['Contas', String(alert.n_accounts)],
-          ].map(([k, v]) => (
+          ] as [string, React.ReactNode][]).map(([k, v]) => (
             <div key={k} className="bg-white border border-edge rounded-lg px-3 py-2">
               <div className="text-[10px] uppercase tracking-wider text-muted">{k}</div>
               <div className="text-sm font-semibold text-ink" style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{v}</div>

@@ -56,7 +56,7 @@ def _dispatch_event(event: dict, settings: dict[str, str]) -> None:
             requester={
                 "user": event.get("user"),
                 "channel": channel,
-                "deliver_to": {"channel": channel},
+                "deliver_to": {"kind": "slack", "channel": channel},
             },
         )
         notify.slack_post_message(settings, result["reply"], channel=channel)

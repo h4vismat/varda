@@ -167,6 +167,7 @@ export interface Investigation {
   trigger_source: 'manual' | 'slack' | 'teams' | 'api' | 'simulated'
   requester: Record<string, unknown> | null
   alert_id: string | null
+  schedule_id: string | null
   verdict: Verdict | null
   summary: string | null
   error: string | null
@@ -230,7 +231,24 @@ export interface SettingView {
 
 export interface IntegrationSettings {
   settings: Record<string, SettingView>
-  runtime: { socket_mode_running: boolean }
+  runtime: { socket_mode_running: boolean; scheduler_running?: boolean }
+}
+
+export interface Schedule {
+  schedule_id: string
+  subject: string | null
+  source: string
+  account_ids: string[]
+  alert_id: string | null
+  interval_seconds: number
+  channel: Channel
+  target: string | null
+  requester: Record<string, unknown> | null
+  enabled: boolean
+  next_run_at: string | null
+  last_run_at: string | null
+  last_investigation_id: string | null
+  created_at: string
 }
 
 async function get<T>(path: string): Promise<T> {
@@ -316,6 +334,16 @@ export const deliverReport = (reportId: string, channel: Channel, target?: strin
   })
 
 export const getDeliveries = (limit = 50) => get<Delivery[]>(`/api/deliveries?limit=${limit}`)
+
+// --- schedules (recurring investigations) ---
+
+export const getSchedules = () => get<Schedule[]>('/api/schedules')
+
+export const cancelSchedule = (id: string) =>
+  post<{ ok: boolean }>(`/api/schedules/${id}/cancel`, {})
+
+export const runScheduleNow = (id: string) =>
+  post<{ ok: boolean; launched: number }>(`/api/schedules/${id}/run`, {})
 
 // --- integrations ---
 

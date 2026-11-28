@@ -32,6 +32,26 @@ credentials.
   steps and reports; `POST /api/reports/<id>/deliver` sends a report to
   `slack|teams|gmail|simulated`.
 
+### Recurring investigations (schedules)
+
+Mentions can also schedule periodic monitoring — a background scheduler in the
+API process polls due schedules every ~15s and fires a fresh investigation each
+interval, delivering each report to the requested channel:
+
+```
+@Varda investigue as contas a_…, a_… a cada 24 horas e mande o relatório via gmail
+@Varda investigate accounts a_… each 30 minutes via slack
+@Varda pare de investigar a_…          # cancels the matching schedule
+```
+
+Intervals: "a cada N minutos/horas/dias/semanas", "every N hours", or keywords
+("diariamente", "daily", "hourly", "weekly"). The first run fires immediately.
+Channel override: "via gmail|slack|teams|simulado" — gmail resolves the
+recipient from an explicit address in the text, the requester's Slack profile
+e-mail, or the `gmail_to` setting. Schedules live in the `schedules` table and
+are listed/managed at `/investigations` (run now / cancel) and via
+`GET /api/schedules`, `POST /api/schedules/<id>/{run,cancel}`.
+
 ### Slack / Teams / Gmail
 
 Configured from the **Settings** screen (stored in `varda_app.db`, secrets masked

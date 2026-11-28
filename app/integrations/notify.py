@@ -70,6 +70,26 @@ def slack_post_message(settings: dict[str, str], text: str,
         return {"ok": False, "error": str(e)}
 
 
+def slack_user_email(settings: dict[str, str], user_id: str) -> str | None:
+    """Best-effort lookup of a Slack user's e-mail (needs users:read.email)."""
+    token = settings.get("slack_bot_token", "")
+    if not token or not user_id:
+        return None
+    try:
+        resp = requests.get(
+            f"{SLACK_API}/users.info",
+            headers={"Authorization": f"Bearer {token}"},
+            params={"user": user_id},
+            timeout=10,
+        )
+        data = resp.json()
+        if data.get("ok"):
+            return ((data.get("user") or {}).get("profile") or {}).get("email")
+    except Exception:
+        pass
+    return None
+
+
 def slack_open_socket_url(app_token: str) -> str | None:
     try:
         resp = requests.post(

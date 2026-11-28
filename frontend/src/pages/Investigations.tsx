@@ -1,10 +1,20 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { createInvestigation, getInvestigations, type Investigation } from '../api'
+import {
+  cancelSchedule,
+  createInvestigation,
+  getInvestigations,
+  getSchedules,
+  runScheduleNow,
+  type Investigation,
+  type Schedule,
+} from '../api'
 import Mascot from '../components/Mascot'
 import { ErrorState, Skeleton } from '../components/States'
 import {
+  channelLabel,
   fmtDateTime,
+  fmtInterval,
   invStatusLabel,
   invStatusPill,
   shortId,
@@ -18,6 +28,7 @@ const input =
 
 export default function Investigations() {
   const [invs, setInvs] = useState<Investigation[] | null>(null)
+  const [scheds, setScheds] = useState<Schedule[]>([])
   const [error, setError] = useState('')
   const [subject, setSubject] = useState('')
   const [accounts, setAccounts] = useState('')
@@ -30,6 +41,9 @@ export default function Investigations() {
     getInvestigations()
       .then(setInvs)
       .catch((e) => setError(`Não foi possível carregar as investigações — a API está no ar em :8000? (${e})`))
+    getSchedules()
+      .then(setScheds)
+      .catch(() => {})
     const t = setInterval(() => setTick((x) => x + 1), 4000)
     return () => clearInterval(t)
   }, [tick])
@@ -101,6 +115,75 @@ export default function Investigations() {
         </div>
       </div>
 
+      {scheds.length > 0 && (
+        <div className="bg-white border border-edge rounded-xl overflow-hidden">
+          <div className="px-4 pt-3 pb-2 text-[11px] uppercase tracking-wider text-muted font-medium border-b border-edge">
+            Monitoramentos recorrentes
+          </div>
+          <table className="w-full text-sm">
+            <tbody>
+              {scheds.map((s) => (
+                <tr key={s.schedule_id} className="border-b border-edge/50 last:border-0">
+                  <td className="px-4 py-2.5 w-24">
+                    <span
+                      className={`text-[10px] font-semibold uppercase tracking-wider border rounded-full px-2 py-0.5 ${
+                        s.enabled
+                          ? 'text-blue border-blue/40 bg-blue-tint'
+                          : 'text-muted border-edge bg-surface'
+                      }`}
+                    >
+                      {s.enabled ? 'ativo' : 'cancelado'}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <div className="font-mono text-xs text-ink">
+                      {(s.account_ids || []).join(', ') || s.alert_id || s.subject || '—'}
+                    </div>
+                    <div className="text-[11px] text-muted">
+                      a cada {fmtInterval(s.interval_seconds)} via {channelLabel(s.channel)}
+                      {s.target ? ` (${s.target})` : ''} · origem {triggerLabel(s.source)}
+                    </div>
+                  </td>
+                  <td className="px-4 py-2.5 text-xs text-muted font-mono whitespace-nowrap">
+                    {s.enabled && s.next_run_at ? `próx. ${fmtDateTime(s.next_run_at)}` : '—'}
+                  </td>
+                  <td className="px-4 py-2.5 text-xs font-mono">
+                    {s.last_investigation_id ? (
+                      <Link
+                        to={`/investigations/${s.last_investigation_id}`}
+                        className="text-blue hover:underline"
+                      >
+                        {shortId(s.last_investigation_id, 14)}
+                      </Link>
+                    ) : (
+                      <span className="text-muted">—</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                    {s.enabled && (
+                      <>
+                        <button
+                          onClick={() => runScheduleNow(s.schedule_id).then(() => setTick((t) => t + 1))}
+                          className="text-[11px] text-blue hover:underline mr-3"
+                        >
+                          rodar agora
+                        </button>
+                        <button
+                          onClick={() => cancelSchedule(s.schedule_id).then(() => setTick((t) => t + 1))}
+                          className="text-[11px] text-red hover:underline"
+                        >
+                          cancelar
+                        </button>
+                      </>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
       <div className="bg-white border border-edge rounded-xl overflow-hidden">
         <table className="w-full text-sm">
           <thead>
@@ -129,7 +212,10 @@ export default function Investigations() {
                   <div className="text-ink">{i.title}</div>
                   <div className="font-mono text-[11px] text-blue">{shortId(i.investigation_id, 20)}</div>
                 </td>
-                <td className="px-4 py-2.5 text-xs text-muted">{triggerLabel(i.trigger_source)}</td>
+                <td className="px-4 py-2.5 text-xs text-muted">
+                  {triggerLabel(i.trigger_source)}
+                  {i.schedule_id && <span title="execução agendada"> ↻</span>}
+                </td>
                 <td className="px-4 py-2.5 text-right font-mono text-xs text-muted">
                   {i.accounts?.length ?? 0}
                 </td>
