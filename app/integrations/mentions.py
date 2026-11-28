@@ -10,6 +10,7 @@ to the originating channel — or wherever the request asked for.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -56,6 +57,26 @@ CHANNEL_MAP = {"slack": "slack", "teams": "teams"}
 CANCEL_RE = re.compile(r"\b(cancelar|cancele|cancel|pare|parar|stop|encerrar)\b", re.IGNORECASE)
 
 MIN_INTERVAL_SECONDS = 60
+PARSE_MODEL = "gpt-4o-mini"
+VALID_CHANNELS = {"slack", "teams", "resend", "simulated"}
+
+PARSE_PROMPT = (
+    "You extract intent from messages sent to Varda, an AML investigation agent. "
+    "Reply with JSON only, schema:\n"
+    '{"accounts": [...], "alerts": [...], "parties": [...], "subject": "...", '
+    '"interval_seconds": <int|null>, '
+    '"channel": <"slack"|"teams"|"resend"|"simulated"|null>, '
+    '"email": <string|null>, "cancel": <bool>}\n'
+    "Rules: entity ids are tokens like a_..., al_..., p_... (a_=account, al_=alert, "
+    "p_=party) — copy them exactly and never invent. interval_seconds: recurrence "
+    "in seconds ('every 24 hours'/'a cada 24 horas' -> 86400, 'daily'/'diariamente' "
+    "-> 86400, 'hourly' -> 3600, 'weekly' -> 604800), null for one-shot requests. "
+    "channel: the delivery channel the user asked for — 'e-mail'/'gmail'/'resend' "
+    "all mean resend; null if unspecified. email: recipient address if stated, "
+    "else null. cancel: true only when the user asks to stop/cancel an existing "
+    "monitor. subject: the investigation topic in the user's language, with bot "
+    "mentions removed."
+)
 
 
 def _unit_seconds(unit: str) -> int:
@@ -109,9 +130,9 @@ def _iso(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def parse_request(text: str) -> dict:
-    """Pull entity ids, scheduling intent, channel and a cleaned subject out
-    of a mention/request body."""
+def _parse_request_regex(text: str) -> dict:
+    """Deterministic parser — handles the canonical phrasings, used as the
+    fallback when the LLM parser is unavailable."""
     accounts, alerts, parties = [], [], []
     for m in ID_RE.finditer(text or ""):
         tok = m.group(0)
@@ -124,15 +145,110 @@ def parse_request(text: str) -> dict:
     subject = MENTION_RE.sub("", text or "").strip()
     email = EMAIL_RE.search(text or "")
     return {
-        "accounts": list(dict.fromkeys(accounts)),
-        "alerts": list(dict.fromkeys(alerts)),
-        "parties": list(dict.fromkeys(parties)),
+        "accounts": accounts,
+        "alerts": alerts,
+        "parties": parties,
         "subject": subject,
         "interval_seconds": _parse_interval(text or ""),
         "channel": _parse_channel(text or ""),
         "email": email.group(0) if email else None,
         "cancel": bool(CANCEL_RE.search(text or "")),
     }
+
+
+def _parse_request_llm(text: str) -> dict | None:
+    """Structured extraction via the chat model. Returns None (caller falls
+    back to the regex parser) on any failure — no key, timeout, bad JSON."""
+    api_key = os.environ.get("OPENAI_API_KEY")
+    if not api_key or not (text or "").strip():
+        return None
+    try:
+        from openai import OpenAI
+        resp = OpenAI(api_key=api_key, timeout=15, max_retries=0).chat.completions.create(
+            model=PARSE_MODEL,
+            messages=[
+                {"role": "system", "content": PARSE_PROMPT},
+                {"role": "user", "content": text},
+            ],
+            response_format={"type": "json_object"},
+            temperature=0,
+        )
+        parsed = json.loads(resp.choices[0].message.content or "")
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
+
+
+def _sanitize_channel(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    tok = value.strip().lower()
+    if tok.startswith(("gmail", "e-", "email", "mail", "resend")):
+        return "resend"
+    if tok.startswith("simulad"):
+        return "simulated"
+    return tok if tok in VALID_CHANNELS else None
+
+
+def _sanitize_parsed(p: dict, text: str) -> dict:
+    """Constrain a parser result (LLM or regex) to the valid space: ids must
+    be well-shaped AND appear in the original text, interval is clamped,
+    channel/email whitelisted. The LLM proposes; this decides."""
+    accounts, alerts, parties = [], [], []
+    raw_ids = []
+    for key in ("accounts", "alerts", "parties", "entity_ids", "ids"):
+        v = p.get(key)
+        if isinstance(v, list):
+            raw_ids += [t for t in v if isinstance(t, str)]
+    for tok in raw_ids:
+        tok = tok.strip()
+        if not ID_RE.fullmatch(tok) or tok not in text:
+            continue
+        if tok.startswith("al_"):
+            alerts.append(tok)
+        elif tok.startswith("a_"):
+            accounts.append(tok)
+        elif tok.startswith("p_"):
+            parties.append(tok)
+
+    interval = p.get("interval_seconds")
+    try:
+        interval = int(interval) if interval is not None else None
+    except (TypeError, ValueError):
+        interval = None
+    if interval is not None:
+        interval = max(MIN_INTERVAL_SECONDS, interval)
+
+    email = p.get("email")
+    if not isinstance(email, str) or not EMAIL_RE.fullmatch(email.strip()) \
+            or email.strip() not in text:
+        email = None
+
+    subject = p.get("subject")
+    if not isinstance(subject, str) or not subject.strip():
+        subject = MENTION_RE.sub("", text or "").strip()
+
+    c = p.get("cancel")
+    return {
+        "accounts": list(dict.fromkeys(accounts)),
+        "alerts": list(dict.fromkeys(alerts)),
+        "parties": list(dict.fromkeys(parties)),
+        "subject": subject.strip(),
+        "interval_seconds": interval,
+        "channel": _sanitize_channel(p.get("channel")),
+        "email": email.strip() if email else None,
+        "cancel": c is True or c == 1 or (isinstance(c, str) and c.lower() in
+                                          ("true", "yes", "sim")),
+    }
+
+
+def parse_request(text: str) -> dict:
+    """Pull entity ids, scheduling intent, channel and a cleaned subject out
+    of a mention/request body. LLM-first; regex parser as fallback."""
+    p = _parse_request_llm(text)
+    if p is None:
+        p = _parse_request_regex(text)
+    return _sanitize_parsed(p, text or "")
 
 
 def _alert_accounts(data_conn, alert_id: str) -> list[str]:
@@ -283,6 +399,31 @@ def _resolve_schedule_target(channel: str, parsed: dict, source: str,
     return None
 
 
+def _keep_known(conn, ids: list[str], getter) -> tuple[list[str], list[str]]:
+    known, dropped = [], []
+    for i in ids:
+        (known if getter(conn, i) else dropped).append(i)
+    return known, dropped
+
+
+def _drop_unknown_entities(parsed: dict) -> list[str]:
+    """Remove entity ids absent from the dataset — LLM hallucinations or
+    typos. Returns the dropped ids so the ack can name them."""
+    data_conn = db.ensure_db()
+    try:
+        dropped = []
+        parsed["accounts"], d = _keep_known(
+            data_conn, parsed["accounts"], db.account_summary)
+        dropped += d
+        parsed["alerts"], d = _keep_known(data_conn, parsed["alerts"], db.get_alert)
+        dropped += d
+        parsed["parties"], d = _keep_known(data_conn, parsed["parties"], db.get_party)
+        dropped += d
+        return dropped
+    finally:
+        data_conn.close()
+
+
 def _handle_cancel(parsed: dict, requester: dict) -> dict:
     """Disable matching schedules. Filters by entity ids when present,
     otherwise by the requesting user."""
@@ -316,9 +457,17 @@ def handle_mention(source: str, text: str, requester: dict | None = None) -> dic
     the created investigation id (and schedule id for recurring requests)."""
     requester = dict(requester or {})
     parsed = parse_request(text)
+    dropped = _drop_unknown_entities(parsed)
 
     if parsed["cancel"]:
         return _handle_cancel(parsed, requester)
+
+    if dropped and not (parsed["accounts"] or parsed["alerts"]):
+        return {"reply": "Não encontrei nenhum destes ids na base: "
+                         f"{', '.join(f'`{i}`' for i in dropped)}. "
+                         "Confira os identificadores e tente de novo."}
+    note = (f" ⚠️ Ids ignorados (não existem na base): "
+            f"{', '.join(f'`{i}`' for i in dropped)}.") if dropped else ""
 
     scope = ", ".join(parsed["accounts"] + parsed["alerts"]) or "descoberta automática"
 
@@ -369,7 +518,7 @@ def handle_mention(source: str, text: str, requester: dict | None = None) -> dic
                 f"{f' ({target})' if target else ''}. "
                 f"Primeira investigação `{inv_id}` já está rodando — relatório sai em seguida. "
                 "Para cancelar: 'pare de investigar' ou a tela Investigações."
-            ) + hint,
+            ) + hint + note,
             "investigation_id": inv_id,
             "schedule_id": sched_id,
         }
@@ -384,7 +533,7 @@ def handle_mention(source: str, text: str, requester: dict | None = None) -> dic
     reply = (
         f"🔎 Investigação `{inv_id}` iniciada (escopo: {scope}). "
         "Vou formular hipóteses, testar as evidências e retorno com o relatório."
-    )
+    ) + note
     conn = appdb.ensure_app_db()
     if appdb.get_investigation(conn, inv_id)["status"] == "failed":
         reply = f"⚠️ Investigação `{inv_id}` criada mas não pode rodar: OPENAI_API_KEY não configurada."

@@ -39,10 +39,18 @@ API process polls due schedules every ~15s and fires a fresh investigation each
 interval, delivering each report to the requested channel:
 
 ```
-@Varda investigue as contas a_…, a_… a cada 24 horas e mande o relatório via gmail
+@Varda investigue as contas a_…, a_… a cada 24 horas e mande o relatório via e-mail
 @Varda investigate accounts a_… each 30 minutes via slack
 @Varda pare de investigar a_…          # cancels the matching schedule
 ```
+
+Mention text is parsed by the LLM (`gpt-4o-mini`, structured JSON output), so
+free-form phrasing works — "twice a day", "check every weekday", typos, other
+languages. The regex parser remains as the fallback when `OPENAI_API_KEY` is
+missing or the call fails. Either way the result is validated before use:
+entity ids must match the id format *and* appear verbatim in the message,
+intervals are clamped (min 60s), channels are whitelisted, and ids that don't
+exist in the dataset are dropped and called out in the reply.
 
 Intervals: "a cada N minutos/horas/dias/semanas", "every N hours", or keywords
 ("diariamente", "daily", "hourly", "weekly"). The first run fires immediately.
