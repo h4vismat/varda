@@ -309,6 +309,58 @@ async function post<T>(path: string, body: unknown, method = 'POST'): Promise<T>
   return res.json()
 }
 
+// --- datasets ---
+
+export interface Dataset {
+  name: string
+  path: string
+  source: string | null
+  n_parties: number
+  n_accounts: number
+  n_movements: number
+  n_alerts: number
+  active: number
+  created_at: string
+  exists: boolean
+}
+
+export interface ImportResult {
+  name: string
+  active: boolean
+  schedules_disabled: number
+  n_parties: number
+  n_accounts: number
+  n_movements: number
+  n_alerts: number
+}
+
+export const getDatasets = () => get<{ datasets: Dataset[] }>('/api/datasets')
+
+export async function importDataset(
+  name: string,
+  files: { movements: File; accounts?: File | null; parties?: File | null },
+): Promise<ImportResult> {
+  const fd = new FormData()
+  fd.append('name', name)
+  fd.append('movements', files.movements)
+  if (files.accounts) fd.append('accounts', files.accounts)
+  if (files.parties) fd.append('parties', files.parties)
+  const res = await fetch('/api/datasets/import', { method: 'POST', body: fd })
+  if (!res.ok) {
+    const body = await res.json().catch(() => null)
+    const errs = body?.detail?.errors
+    throw new Error(Array.isArray(errs) ? errs.join('\n') : `${res.status} ${await res.text()}`)
+  }
+  return res.json()
+}
+
+export const activateDataset = (name: string) =>
+  post<{ name: string; active: boolean; schedules_disabled: number }>(
+    `/api/datasets/${encodeURIComponent(name)}/activate`, {})
+
+export const deleteDataset = (name: string) =>
+  post<{ deleted: string }>(`/api/datasets/${encodeURIComponent(name)}`, {}, 'DELETE')
+
 // --- investigations ---
 
 export const getInvestigations = (status?: string) =>

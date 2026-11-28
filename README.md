@@ -88,6 +88,30 @@ box in Settings (or `POST /api/simulate/mention`) to run the exact same pipeline
 locally without any credentials; deliveries then land in the simulated log shown
 in Settings → Entregas recentes.
 
+## Datasets — CSV import
+
+The app works on whichever dataset is **active**. Upload CSVs at `/datasets`
+(or `POST /api/datasets/import`, multipart); the importer validates the
+contract, derives missing entities, builds a queryable SQLite DB, and runs the
+pattern detectors so alerts are generated automatically.
+
+Contract (extra columns are ignored):
+
+| file | required? | columns |
+|---|---|---|
+| `movements.csv` | **yes** | `movement_id, source_account_id, destination_account_id, amount_minor, currency, settled_at` |
+| `accounts.csv` | no | `account_id, party_id, account_type` |
+| `parties.csv` | no | `party_id, tax_number_type, tax_number` |
+
+A bare `movements.csv` is a complete dataset — every unseen endpoint gets a
+synthesized account and party. `amount_minor` must be a positive integer and
+`settled_at` ISO 8601. Validation errors are reported per row.
+
+`GET /api/datasets` lists registered datasets; `POST /api/datasets/<name>/activate`
+switches (recurring schedules are disabled on switch — their entity ids belong
+to the old base); `DELETE /api/datasets/<name>` removes an inactive one.
+Datasets live under `data/datasets/<name>/` (source CSVs + built `varda.db`).
+
 ## Deploy (Fly.io)
 
 The repo ships a single-container deploy: the vite-built console is served by

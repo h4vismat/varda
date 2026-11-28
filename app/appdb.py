@@ -154,6 +154,18 @@ def _migrate_channel_checks(conn: sqlite3.Connection) -> None:
             conn.execute(f"DROP TABLE {name}_old")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(enabled, next_run_at)")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS datasets (
+            name         TEXT PRIMARY KEY,
+            path         TEXT NOT NULL,
+            source       TEXT,
+            n_parties    INTEGER NOT NULL DEFAULT 0,
+            n_accounts   INTEGER NOT NULL DEFAULT 0,
+            n_movements  INTEGER NOT NULL DEFAULT 0,
+            n_alerts     INTEGER NOT NULL DEFAULT 0,
+            active       INTEGER NOT NULL DEFAULT 0,
+            created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%fZ', 'now'))
+        )""")
     # gmail channel retired in favour of resend — migrate stored references
     conn.execute("UPDATE schedules SET channel='resend' WHERE channel='gmail'")
     conn.execute("UPDATE delivery_log SET channel='resend' WHERE channel='gmail'")

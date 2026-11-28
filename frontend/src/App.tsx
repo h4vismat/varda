@@ -4,6 +4,7 @@ import NavRail from './components/NavRail'
 import { ChatProvider } from './chat/ChatContext'
 import Dashboard from './pages/Dashboard'
 import Alerts from './pages/Alerts'
+import Datasets from './pages/Datasets'
 import CaseDetail from './pages/CaseDetail'
 import Evaluation from './pages/Evaluation'
 import Explorer from './pages/Explorer'
@@ -29,6 +30,7 @@ export default function App() {
             <Route path="/investigations/:id" element={<InvestigationDetail />} />
             <Route path="/evaluation" element={<Evaluation />} />
             <Route path="/explorer" element={<Explorer />} />
+            <Route path="/datasets" element={<Datasets />} />
             <Route path="/settings" element={<Settings />} />
           </Routes>
         </main>
