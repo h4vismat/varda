@@ -9,7 +9,7 @@ export default function NavRail() {
     <nav className="w-[72px] shrink-0 border-r border-edge bg-panel flex flex-col">
       <div className="px-2 py-4 border-b border-edge text-center">
         <Sparkle className="mx-auto text-accent" size={20} />
-        <div className="text-[11px] font-bold tracking-[0.2em] text-slate-100 mt-1">VARDA</div>
+        <div className="font-serif italic text-sm text-slate-100 mt-1">Varda</div>
       </div>
       <div className="flex flex-col gap-1 p-2 mt-1">
         <NavLink

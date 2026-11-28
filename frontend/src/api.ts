@@ -81,6 +81,20 @@ export interface AlertDetail {
   notes: Note[]
 }
 
+export interface AccountDetail {
+  account_id: string
+  party_id: string
+  account_type: string
+  tax_number_type: string
+  tax_number: string
+  sent_count: number
+  sent_total_minor: number
+  received_count: number
+  received_total_minor: number
+  top_counterparties: { counterparty: string; n: number; total_minor: number }[]
+  recent_movements: Movement[]
+}
+
 export interface EvalReport {
   summary: {
     alerts_total: number
@@ -121,11 +135,17 @@ async function get<T>(path: string): Promise<T> {
 
 export const getStats = () => get<Stats>('/api/stats')
 
-export const getAlerts = (params: { pattern?: string; severity?: string; account?: string }) => {
+export const getAlerts = (params: {
+  pattern?: string
+  severity?: string
+  account?: string
+  verdict?: string
+}) => {
   const q = new URLSearchParams()
   if (params.pattern) q.set('pattern', params.pattern)
   if (params.severity) q.set('severity', params.severity)
   if (params.account) q.set('account', params.account)
+  if (params.verdict) q.set('verdict', params.verdict)
   return get<Alert[]>(`/api/alerts?${q}`)
 }
 
@@ -139,6 +159,18 @@ export const addNote = (alertId: string, body: string, author?: string) =>
   }).then((r) => {
     if (!r.ok) throw new Error(`${r.status}`)
     return r.json() as Promise<{ note_id: string }>
+  })
+
+export const getAccount = (id: string) => get<AccountDetail>(`/api/accounts/${id}`)
+
+export const addAssessment = (alertId: string, verdict: Verdict, rationale?: string) =>
+  fetch(`/api/alerts/${alertId}/assessments`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ verdict, rationale: rationale || null }),
+  }).then((r) => {
+    if (!r.ok) throw new Error(`${r.status}`)
+    return r.json() as Promise<{ assessment_id: string }>
   })
 
 export const getEval = () => get<EvalReport>('/api/eval')

@@ -61,9 +61,54 @@ def stats():
 
 
 @app.get("/api/alerts")
-def alerts(pattern: str | None = None, severity: str | None = None, account: str | None = None):
+def alerts(
+    pattern: str | None = None,
+    severity: str | None = None,
+    account: str | None = None,
+    verdict: str | None = None,
+):
     conn = db.ensure_db()
-    return db.alert_queue(conn, pattern=pattern, severity=severity, account_id=account)
+    return db.alert_queue(
+        conn, pattern=pattern, severity=severity, account_id=account, verdict=verdict
+    )
+
+
+@app.get("/api/accounts/{account_id}")
+def account_detail(account_id: str):
+    conn = db.ensure_db()
+    acct = db.account_summary(conn, account_id)
+    if not acct:
+        raise HTTPException(404, "account not found")
+    acct["top_counterparties"] = db.account_counterparties(conn, account_id)
+    acct["recent_movements"] = db.list_movements(conn, account_id, limit=50)
+    return acct
+
+
+class AssessmentRequest(BaseModel):
+    verdict: str
+    typology: str | None = None
+    rationale: str | None = None
+
+
+@app.post("/api/alerts/{alert_id}/assessments", status_code=201)
+def add_assessment(alert_id: str, req: AssessmentRequest):
+    if req.verdict not in ("escalate", "dismiss", "inconclusive"):
+        raise HTTPException(400, "verdict must be escalate|dismiss|inconclusive")
+    conn = db.ensure_db()
+    if not db.get_alert(conn, alert_id):
+        raise HTTPException(404, "alert not found")
+    assessment_id = f"s_{uuid.uuid4().hex[:16]}"
+    with conn:
+        db.insert_assessment(
+            conn,
+            assessment_id,
+            alert_id,
+            req.verdict,
+            typology=req.typology,
+            rationale=req.rationale,
+            model="manual",
+        )
+    return {"assessment_id": assessment_id}
 
 
 @app.get("/api/alerts/{alert_id}")

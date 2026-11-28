@@ -1,10 +1,22 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import ForceGraph2D from 'react-force-graph-2d'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Scatter, ScatterChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { addNote, chat, getAlert, type AlertDetail } from '../api'
+import {
+  addAssessment,
+  addNote,
+  chat,
+  getAccount,
+  getAlert,
+  type AccountDetail,
+  type AlertDetail,
+  type Movement,
+  type Verdict,
+} from '../api'
+import { useChat } from '../chat/ChatContext'
+import { ErrorState, Skeleton } from '../components/States'
 import { brl, fmtDateTime, patternTitle, shortId } from '../lib/format'
 
 const TABS = ['Network', 'Evidence', 'Parties', 'Timeline', 'Assessments', 'Notes'] as const
@@ -39,16 +51,43 @@ export default function CaseDetail() {
   const [noteText, setNoteText] = useState('')
   const [noteAuthor, setNoteAuthor] = useState('')
   const [noteSaving, setNoteSaving] = useState(false)
+  const [selectedAcct, setSelectedAcct] = useState<string | null>(null)
+  const [acctDetail, setAcctDetail] = useState<AccountDetail | null>(null)
+  const [extraMovs, setExtraMovs] = useState<Movement[]>([])
+  const [verdictBusy, setVerdictBusy] = useState(false)
+  const [error, setError] = useState('')
   const graphRef = useRef<HTMLDivElement>(null)
   const [graphSize, setGraphSize] = useState({ w: 700, h: 420 })
+  const { send: chatSend } = useChat()
+  const navigate = useNavigate()
 
-  const load = () => id && getAlert(id).then(setDetail)
+  const load = () => {
+    if (!id) return
+    setError('')
+    return getAlert(id)
+      .then(setDetail)
+      .catch(() => setError(`Couldn't load alert ${id} — gone or API down.`))
+  }
   useEffect(() => {
     setSar('')
     setSarSteps([])
+    setSelectedAcct(null)
+    setAcctDetail(null)
+    setExtraMovs([])
     load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedAcct(null)
+        setAcctDetail(null)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   useEffect(() => {
     const el = graphRef.current
@@ -58,25 +97,147 @@ export default function CaseDetail() {
     return () => ro.disconnect()
   }, [])
 
+  const movements = useMemo(
+    () => (detail ? [...detail.movements, ...extraMovs] : []),
+    [detail, extraMovs],
+  )
+
+  const PARTY_COLORS = ['#4cc9c0', '#a78bfa', '#63d68a', '#f0a35e', '#7fb3ff', '#ff8fa3']
+
   const graphData = useMemo(() => {
-    if (!detail) return { nodes: [], links: [] }
+    if (!detail) return { nodes: [] as any[], links: [] as any[] }
     const degree: Record<string, number> = {}
-    for (const m of detail.movements) {
+    const inDeg: Record<string, number> = {}
+    for (const m of movements) {
       degree[m.source_account_id] = (degree[m.source_account_id] ?? 0) + 1
       degree[m.destination_account_id] = (degree[m.destination_account_id] ?? 0) + 1
+      inDeg[m.destination_account_id] = (inDeg[m.destination_account_id] ?? 0) + 1
+      inDeg[m.source_account_id] = inDeg[m.source_account_id] ?? 0
     }
-    const hub = Object.entries(degree).sort((a, b) => b[1] - a[1])[0]?.[0]
-    const nodes = Object.keys(degree).map((a) => ({
+    const hub =
+      detail.alert.primary_account_id ??
+      Object.entries(degree).sort((a, b) => b[1] - a[1])[0]?.[0]
+    const accounts = Object.keys(degree)
+
+    // account -> party color group (multi-account parties share a color)
+    const partyOf: Record<string, string> = {}
+    for (const a of detail.accounts) partyOf[a.account_id] = a.party_id
+    const partyIdx = new Map<string, number>()
+    const colorOf = (a: string) => {
+      const p = partyOf[a] ?? a
+      if (!partyIdx.has(p)) partyIdx.set(p, partyIdx.size % PARTY_COLORS.length)
+      return PARTY_COLORS[partyIdx.get(p)!]
+    }
+
+    // --- pattern-aware deterministic layout via pinned fx/fy ---
+    const pos: Record<string, { fx: number; fy: number }> = {}
+    const pattern = detail.alert.pattern
+    if (pattern === 'fan_in' || pattern === 'fan_out') {
+      // radial: hub center, spokes on a circle
+      const others = accounts.filter((a) => a !== hub)
+      if (hub) pos[hub] = { fx: 0, fy: 0 }
+      others.forEach((a, i) => {
+        const ang = (2 * Math.PI * i) / Math.max(others.length, 1)
+        pos[a] = { fx: 200 * Math.cos(ang), fy: 200 * Math.sin(ang) }
+      })
+    } else if (pattern === 'circular_flow') {
+      // ring: order nodes by walking src->dst from the hub
+      const next: Record<string, string> = {}
+      for (const m of movements) if (!(m.source_account_id in next)) next[m.source_account_id] = m.destination_account_id
+      const order: string[] = []
+      let cur = hub ?? accounts[0]
+      const seen = new Set<string>()
+      while (cur && !seen.has(cur)) {
+        seen.add(cur)
+        order.push(cur)
+        cur = next[cur]
+      }
+      for (const a of accounts) if (!seen.has(a)) order.push(a)
+      order.forEach((a, i) => {
+        const ang = (2 * Math.PI * i) / order.length - Math.PI / 2
+        pos[a] = { fx: 190 * Math.cos(ang), fy: 190 * Math.sin(ang) }
+      })
+    } else if (['multi_hop_chain', 'rapid_pass_through', 'scatter_gather'].includes(pattern)) {
+      // layered: BFS depth from in-degree-0 roots, left -> right
+      const adj: Record<string, string[]> = {}
+      for (const m of movements) (adj[m.source_account_id] ??= []).push(m.destination_account_id)
+      const roots = accounts.filter((a) => (inDeg[a] ?? 0) === 0)
+      const depth: Record<string, number> = {}
+      const q = [...(roots.length ? roots : [hub ?? accounts[0]])]
+      q.forEach((r) => (depth[r] = 0))
+      while (q.length) {
+        const cur = q.shift()!
+        for (const nxt of adj[cur] ?? []) {
+          if (!(nxt in depth)) {
+            depth[nxt] = depth[cur] + 1
+            q.push(nxt)
+          }
+        }
+      }
+      const maxD = Math.max(...Object.values(depth), 1)
+      const perLayer: Record<number, number> = {}
+      for (const a of accounts) {
+        const d = depth[a] ?? maxD
+        const i = (perLayer[d] = (perLayer[d] ?? 0) + 1) - 1
+        const layerSize = accounts.filter((x) => (depth[x] ?? maxD) === d).length
+        pos[a] = { fx: (d - maxD / 2) * 180, fy: (i - (layerSize - 1) / 2) * 90 }
+      }
+    }
+
+    const nodes = accounts.map((a) => ({
       id: a,
-      hub: a === hub || a === detail.alert.primary_account_id,
+      hub: a === hub,
+      color: a === hub ? '#e5484d' : colorOf(a),
+      ...(pos[a] ?? {}),
     }))
-    const links = detail.movements.map((m) => ({
+    const links = movements.map((m) => ({
       source: m.source_account_id,
       target: m.destination_account_id,
-      label: brl(m.amount_minor),
+      label: `${brl(m.amount_minor)} · ${m.movement_id}`,
+      amount: m.amount_minor,
     }))
     return { nodes, links }
-  }, [detail])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detail, movements])
+
+  // neighborhood of the selected node (for dimming the rest)
+  const neighborSet = useMemo(() => {
+    if (!selectedAcct) return null
+    const s = new Set([selectedAcct])
+    for (const m of movements) {
+      if (m.source_account_id === selectedAcct) s.add(m.destination_account_id)
+      if (m.destination_account_id === selectedAcct) s.add(m.source_account_id)
+    }
+    return s
+  }, [selectedAcct, movements])
+
+  const maxAmount = useMemo(
+    () => Math.max(...movements.map((m) => m.amount_minor), 1),
+    [movements],
+  )
+
+  const onNodeClick = useCallback((node: any) => {
+    setSelectedAcct(node.id)
+    getAccount(node.id).then(setAcctDetail)
+  }, [])
+
+  const expandNode = () => {
+    if (!acctDetail) return
+    const known = new Set(movements.map((m) => m.movement_id))
+    const fresh = acctDetail.recent_movements.filter((m) => !known.has(m.movement_id))
+    if (fresh.length) setExtraMovs((e) => [...e, ...fresh])
+  }
+
+  const setVerdict = async (v: Verdict) => {
+    if (!id || verdictBusy) return
+    setVerdictBusy(true)
+    try {
+      await addAssessment(id, v, 'manual override via queue')
+      await load()
+    } finally {
+      setVerdictBusy(false)
+    }
+  }
 
   const timeline = useMemo(
     () =>
@@ -119,7 +280,8 @@ export default function CaseDetail() {
     load() // assessment was persisted — refresh
   }
 
-  if (!detail) return <div className="p-8 text-slate-500">Loading…</div>
+  if (error) return <ErrorState error={error} retry={() => load()} />
+  if (!detail) return <Skeleton rows={5} />
   const { alert } = detail
 
   const downloadSar = () => {
@@ -141,7 +303,7 @@ export default function CaseDetail() {
       <header className="flex items-start justify-between gap-4">
         <div>
           <div className="flex items-center gap-3">
-            <h1 className="text-xl font-bold text-slate-100">{patternTitle(alert.pattern)}</h1>
+            <h1 className="font-serif text-2xl font-light text-slate-100">{patternTitle(alert.pattern)}</h1>
             <SeverityBadge sev={alert.severity} />
             {alert.latest_verdict && (
               <span className="text-xs text-slate-400">
@@ -155,6 +317,31 @@ export default function CaseDetail() {
               {alert.typology}
             </div>
           )}
+          <div className="flex items-center gap-2 mt-3">
+            <button
+              onClick={() => chatSend('Assess this alert — escalate or dismiss?')}
+              className="text-xs bg-accent text-ink font-semibold rounded-lg px-3 py-1.5 hover:bg-amber-300 transition-colors"
+            >
+              Assess this alert
+            </button>
+            <span className="text-[11px] text-slate-500">manual verdict:</span>
+            {(['escalate', 'dismiss', 'inconclusive'] as const).map((v) => (
+              <button
+                key={v}
+                onClick={() => setVerdict(v)}
+                disabled={verdictBusy}
+                className={`text-[11px] border rounded px-2 py-1 capitalize transition-colors disabled:opacity-40 ${
+                  v === 'escalate'
+                    ? 'border-danger/40 text-danger hover:bg-danger/10'
+                    : v === 'dismiss'
+                      ? 'border-ok/40 text-ok hover:bg-ok/10'
+                      : 'border-warn/40 text-warn hover:bg-warn/10'
+                }`}
+              >
+                {VERDICT_ICON[v]} {v}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="grid grid-cols-4 gap-2 text-right shrink-0">
           {[
@@ -202,24 +389,109 @@ export default function CaseDetail() {
       </div>
 
       {tab === 'Network' && (
-        <div ref={graphRef} className="bg-panel border border-edge rounded-xl overflow-hidden">
+        <div ref={graphRef} className="relative bg-panel border border-edge rounded-xl overflow-hidden">
           <ForceGraph2D
             width={graphSize.w}
             height={graphSize.h}
             graphData={graphData}
             backgroundColor="#0e141c"
-            nodeColor={(n: any) => (n.hub ? '#e5484d' : '#4cc9c0')}
+            nodeColor={(n: any) =>
+              neighborSet && !neighborSet.has(n.id) ? 'rgba(90,110,135,0.25)' : n.color
+            }
             nodeVal={(n: any) => (n.hub ? 8 : 3)}
             nodeLabel={(n: any) => n.id}
             linkLabel={(l: any) => l.label}
             linkDirectionalArrowLength={5}
             linkDirectionalArrowRelPos={1}
-            linkColor={() => '#2a3a4f'}
-            linkWidth={1.2}
+            linkColor={(l: any) =>
+              neighborSet &&
+              !neighborSet.has(l.source.id ?? l.source) &&
+              !neighborSet.has(l.target.id ?? l.target)
+                ? 'rgba(42,58,79,0.15)'
+                : '#3a4c63'
+            }
+            linkWidth={(l: any) => 0.6 + 3 * Math.sqrt(l.amount / maxAmount)}
+            onNodeClick={onNodeClick}
+            cooldownTicks={120}
           />
           <div className="px-4 py-2 text-[11px] text-slate-500 border-t border-edge">
-            Red node = suspected hub · hover for ids/amounts
+            Red = suspected hub · node colors group accounts by party · click a node for details ·
+            edge width ∝ amount
           </div>
+
+          {selectedAcct && (
+            <div className="absolute top-0 right-0 h-full w-80 bg-panel-2/95 backdrop-blur border-l border-edge p-4 overflow-y-auto">
+              <div className="flex items-start justify-between">
+                <div className="font-mono text-xs text-teal break-all pr-2">{selectedAcct}</div>
+                <button
+                  onClick={() => {
+                    setSelectedAcct(null)
+                    setAcctDetail(null)
+                  }}
+                  className="text-slate-500 hover:text-slate-200 text-sm"
+                >
+                  ✕
+                </button>
+              </div>
+              {!acctDetail ? (
+                <div className="text-xs text-slate-500 mt-4 pulse-dot">● loading account…</div>
+              ) : (
+                <div className="mt-3 space-y-3">
+                  <div className="grid grid-cols-2 gap-2 text-center">
+                    <div className="bg-panel rounded-lg px-2 py-2">
+                      <div className="text-[10px] uppercase text-slate-500">Sent</div>
+                      <div className="text-sm text-slate-100">{acctDetail.sent_count}×</div>
+                      <div className="text-[11px] text-slate-400">{brl(acctDetail.sent_total_minor)}</div>
+                    </div>
+                    <div className="bg-panel rounded-lg px-2 py-2">
+                      <div className="text-[10px] uppercase text-slate-500">Received</div>
+                      <div className="text-sm text-slate-100">{acctDetail.received_count}×</div>
+                      <div className="text-[11px] text-slate-400">{brl(acctDetail.received_total_minor)}</div>
+                    </div>
+                  </div>
+                  <div className="text-xs text-slate-400 space-y-1">
+                    <div>
+                      party <span className="font-mono text-slate-300">{shortId(acctDetail.party_id, 18)}</span>
+                    </div>
+                    <div>
+                      {acctDetail.tax_number_type}{' '}
+                      <span className="font-mono text-slate-300">{acctDetail.tax_number}</span> ·{' '}
+                      {acctDetail.account_type}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-slate-500 mb-1.5">
+                      Top counterparties
+                    </div>
+                    <div className="space-y-1">
+                      {acctDetail.top_counterparties.slice(0, 6).map((c) => (
+                        <div key={c.counterparty} className="flex justify-between text-[11px] font-mono">
+                          <span className="text-teal">{shortId(c.counterparty, 14)}</span>
+                          <span className="text-slate-400">
+                            {c.n}× · {brl(c.total_minor)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-2 pt-1">
+                    <button
+                      onClick={expandNode}
+                      className="text-xs border border-teal/40 text-teal rounded-lg px-3 py-1.5 hover:bg-teal/10 transition-colors"
+                    >
+                      Expand flows into graph ({acctDetail.recent_movements.length} recent)
+                    </button>
+                    <button
+                      onClick={() => navigate(`/alerts?account=${selectedAcct}`)}
+                      className="text-xs border border-edge text-slate-300 rounded-lg px-3 py-1.5 hover:border-accent/60 transition-colors"
+                    >
+                      Filter queue to this account →
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

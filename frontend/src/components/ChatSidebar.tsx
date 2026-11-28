@@ -74,8 +74,19 @@ function Message({ msg }: { msg: ChatMessage }) {
         </div>
       )}
       {msg.content && (
-        <div className="text-sm text-slate-200 prose-sm prose-invert max-w-none [&_h1]:text-base [&_h2]:text-sm [&_h3]:text-sm [&_code]:text-accent [&_code]:font-mono [&_table]:text-xs [&_th]:border-b [&_th]:border-edge [&_th]:px-2 [&_th]:py-1 [&_td]:px-2 [&_td]:py-1 [&_td]:border-b [&_td]:border-edge/40">
-          <Markdown remarkPlugins={[remarkGfm]}>{msg.content}</Markdown>
+        <div className="group relative">
+          <div className="text-sm text-slate-200 prose-sm prose-invert max-w-none [&_h1]:text-base [&_h2]:text-sm [&_h3]:text-sm [&_code]:text-accent [&_code]:font-mono [&_table]:text-xs [&_th]:border-b [&_th]:border-edge [&_th]:px-2 [&_th]:py-1 [&_td]:px-2 [&_td]:py-1 [&_td]:border-b [&_td]:border-edge/40">
+            <Markdown remarkPlugins={[remarkGfm]}>{msg.content}</Markdown>
+          </div>
+          {!msg.streaming && (
+            <button
+              onClick={() => navigator.clipboard.writeText(msg.content)}
+              className="absolute -top-1 right-0 opacity-0 group-hover:opacity-100 text-[10px] text-slate-500 hover:text-accent transition-opacity"
+              title="Copy reply"
+            >
+              ⧉ copy
+            </button>
+          )}
         </div>
       )}
       {msg.streaming && !msg.content && evCards.length === 0 && (
@@ -89,10 +100,23 @@ export default function ChatSidebar({ scope }: { scope: string }) {
   const { messages, send, running } = useChat()
   const [input, setInput] = useState('')
   const endRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement).tagName
+      if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA') {
+        e.preventDefault()
+        inputRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   const submit = () => {
     const text = input.trim()
@@ -152,10 +176,11 @@ export default function ChatSidebar({ scope }: { scope: string }) {
       <div className="p-3 border-t border-edge">
         <div className="flex gap-2">
           <input
+            ref={inputRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && submit()}
-            placeholder="Ask the investigator…"
+            placeholder="Ask the investigator…  ( / )"
             className="flex-1 bg-panel-2 border border-edge rounded-lg px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-accent/60"
           />
           <button

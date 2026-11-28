@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { getStats, type Stats } from '../api'
+import { ErrorState, Skeleton } from '../components/States'
 import { brl, fmtDate, patternTitle } from '../lib/format'
 
 const SEV = [
@@ -24,19 +25,21 @@ export default function Dashboard() {
   const [stats, setStats] = useState<Stats | null>(null)
   const [error, setError] = useState('')
 
-  useEffect(() => {
-    getStats().then(setStats).catch((e) => setError(String(e)))
-  }, [])
+  const load = () => {
+    setError('')
+    getStats().then(setStats).catch((e) => setError(`Couldn't load stats — is the API up on :8000? (${e})`))
+  }
+  useEffect(load, [])
 
-  if (error) return <div className="p-8 text-danger">{error}</div>
-  if (!stats) return <div className="p-8 text-slate-500">Loading…</div>
+  if (error) return <ErrorState error={error} retry={load} />
+  if (!stats) return <Skeleton rows={4} />
 
   const totalAlerts = stats.alerts || 1
 
   return (
     <div className="max-w-6xl mx-auto px-8 py-7 space-y-8">
       <header>
-        <h1 className="text-xl font-bold tracking-wide text-slate-100">
+        <h1 className="font-serif text-3xl font-light tracking-tight text-slate-100">
           Fraud Pattern Monitor
         </h1>
         <p className="text-sm text-slate-500 mt-1">

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { getAlerts, type Alert, type Verdict } from '../api'
+import { ErrorState, Skeleton } from '../components/States'
 import { brl, fmtDateTime, patternTitle, severityDot, shortId } from '../lib/format'
 
 const PATTERNS = [
@@ -34,18 +35,27 @@ const select =
 export default function Alerts() {
   const [params, setParams] = useSearchParams()
   const [alerts, setAlerts] = useState<Alert[] | null>(null)
-  const [account, setAccount] = useState('')
+  const [error, setError] = useState('')
+  const [tick, setTick] = useState(0)
   const navigate = useNavigate()
 
   const pattern = params.get('pattern') ?? ''
   const severity = params.get('severity') ?? ''
+  const verdict = params.get('verdict') ?? ''
+  const account = params.get('account') ?? ''
 
   useEffect(() => {
     const t = setTimeout(() => {
-      getAlerts({ pattern, severity, account }).then(setAlerts)
+      setError('')
+      getAlerts({ pattern, severity, account, verdict })
+        .then(setAlerts)
+        .catch((e) => setError(`Couldn't load alerts — is the API up on :8000? (${e})`))
     }, 150)
     return () => clearTimeout(t)
-  }, [pattern, severity, account])
+  }, [pattern, severity, account, verdict, tick])
+
+  if (error) return <ErrorState error={error} retry={() => setTick((t) => t + 1)} />
+  if (!alerts) return <Skeleton rows={6} />
 
   const setParam = (k: string, v: string) => {
     if (v) params.set(k, v)
@@ -53,13 +63,23 @@ export default function Alerts() {
     setParams(params, { replace: true })
   }
 
+  const unassessed = alerts?.filter((a) => !a.latest_verdict).length ?? 0
+
   return (
     <div className="max-w-6xl mx-auto px-8 py-7">
       <header className="flex items-end justify-between mb-5">
         <div>
-          <h1 className="text-xl font-bold text-slate-100">Alerts queue</h1>
+          <h1 className="font-serif text-2xl font-light text-slate-100">Alerts queue</h1>
           <p className="text-sm text-slate-500 mt-1">
             {alerts ? `${alerts.length} alerts` : 'Loading…'} · sorted by score
+            {alerts && verdict === '' && (
+              <button
+                onClick={() => setParam('verdict', 'unassessed')}
+                className="ml-2 text-[11px] border border-warn/40 text-warn bg-warn/10 rounded px-1.5 py-0.5 hover:bg-warn/20"
+              >
+                {unassessed} unassessed
+              </button>
+            )}
           </p>
         </div>
         <div className="flex gap-2">
@@ -75,11 +95,18 @@ export default function Alerts() {
             <option value="medium">Medium</option>
             <option value="low">Low</option>
           </select>
+          <select className={select} value={verdict} onChange={(e) => setParam('verdict', e.target.value)}>
+            <option value="">All verdicts</option>
+            <option value="unassessed">Unassessed</option>
+            <option value="escalate">Escalate</option>
+            <option value="dismiss">Dismiss</option>
+            <option value="inconclusive">Inconclusive</option>
+          </select>
           <input
             className={`${select} font-mono w-48`}
             placeholder="account id…"
             value={account}
-            onChange={(e) => setAccount(e.target.value)}
+            onChange={(e) => setParam('account', e.target.value)}
           />
         </div>
       </header>

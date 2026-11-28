@@ -110,6 +110,7 @@ def alert_queue(
     pattern: str | None = None,
     severity: str | None = None,
     account_id: str | None = None,
+    verdict: str | None = None,
 ) -> list[dict]:
     """Alerts joined with their latest assessment verdict (if any)."""
     sql = """
@@ -141,6 +142,11 @@ def alert_queue(
     if severity:
         sql += " AND a.severity = ?"
         params.append(severity)
+    if verdict == "unassessed":
+        sql += " AND s.verdict IS NULL"
+    elif verdict:
+        sql += " AND s.verdict = ?"
+        params.append(verdict)
     sql += " ORDER BY a.score DESC"
     return dicts(conn.execute(sql, params))
 
@@ -156,6 +162,24 @@ def alert_accounts(conn: sqlite3.Connection, alert_id: str) -> list[dict]:
            JOIN alert_movements am ON am.movement_id = m.movement_id
            WHERE am.alert_id = ?""",
         (alert_id,),
+    ))
+
+
+def account_counterparties(
+    conn: sqlite3.Connection, account_id: str, limit: int = 10
+) -> list[dict]:
+    """Top counterparties of an account by total volume."""
+    return dicts(conn.execute(
+        """SELECT counterparty, COUNT(*) AS n, SUM(amount_minor) AS total_minor
+           FROM (
+               SELECT source_account_id AS counterparty, amount_minor
+               FROM movements WHERE destination_account_id = ?
+               UNION ALL
+               SELECT destination_account_id, amount_minor
+               FROM movements WHERE source_account_id = ?
+           )
+           GROUP BY counterparty ORDER BY total_minor DESC LIMIT ?""",
+        (account_id, account_id, limit),
     ))
 
 

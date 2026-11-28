@@ -26,7 +26,7 @@ export default function Evaluation() {
   if (missing) {
     return (
       <div className="max-w-6xl mx-auto px-8 py-16 text-center">
-        <h1 className="text-xl font-bold text-slate-100 mb-2">Evaluation</h1>
+        <h1 className="font-serif text-2xl font-light text-slate-100 mb-2">Evaluation</h1>
         <p className="text-sm text-slate-500">
           No eval report yet — run <code className="font-mono text-accent">python -m app.evaluate</code> after ingest+detect.
         </p>
@@ -42,7 +42,7 @@ export default function Evaluation() {
   return (
     <div className="max-w-6xl mx-auto px-8 py-7 space-y-6">
       <header>
-        <h1 className="text-xl font-bold text-slate-100">Detector evaluation</h1>
+        <h1 className="font-serif text-2xl font-light text-slate-100">Detector evaluation</h1>
         <p className="text-sm text-slate-500 mt-1">
           Alerts vs planted ground truth · Jaccard ≥ 0.5 counts as a match
         </p>
