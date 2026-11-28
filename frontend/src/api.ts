@@ -315,6 +315,9 @@ export interface Dataset {
   name: string
   path: string
   source: string | null
+  kind: 'builtin' | 'csv' | 'sql'
+  refreshable: boolean
+  dsn_masked: string | null
   n_parties: number
   n_accounts: number
   n_movements: number
@@ -353,6 +356,19 @@ export async function importDataset(
   }
   return res.json()
 }
+
+export const importSqlDataset = (name: string, dsn: string, queries: {
+  movements: string
+  accounts?: string | null
+  parties?: string | null
+}) => post<ImportResult>('/api/datasets/import-sql', { name, dsn, queries })
+
+export const testConnection = (dsn: string) =>
+  post<{ ok: boolean }>('/api/datasets/test-connection', { dsn })
+
+export const refreshDataset = (name: string) =>
+  post<ImportResult & { refreshed: boolean }>(
+    `/api/datasets/${encodeURIComponent(name)}/refresh`, {})
 
 export const activateDataset = (name: string) =>
   post<{ name: string; active: boolean; schedules_disabled: number }>(
