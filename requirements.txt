@@ -5,6 +5,8 @@ networkx==3.7
 pyvis==0.3.2
 fastapi>=0.115
 python-multipart>=0.0.12
+psycopg[binary]>=3.2
+pymysql>=1.1
 uvicorn[standard]>=0.30
 python-dotenv>=1.0
 requests>=2.31

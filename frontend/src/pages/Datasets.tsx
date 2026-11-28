@@ -4,6 +4,9 @@ import {
   deleteDataset,
   getDatasets,
   importDataset,
+  importSqlDataset,
+  refreshDataset,
+  testConnection,
   type Dataset,
   type ImportResult,
 } from '../api'
@@ -12,6 +15,8 @@ import { fmtDateTime } from '../lib/format'
 
 const input =
   'bg-surface border border-edge rounded-lg px-3 py-1.5 text-sm text-ink focus:outline-none focus:border-blue/60'
+
+const KIND_LABEL: Record<string, string> = { builtin: 'embutido', csv: 'csv', sql: 'sql' }
 
 function FilePicker({
   label,
@@ -48,14 +53,52 @@ function FilePicker({
   )
 }
 
+function QueryBox({
+  label,
+  required,
+  value,
+  onChange,
+  placeholder,
+}: {
+  label: string
+  required?: boolean
+  value: string
+  onChange: (v: string) => void
+  placeholder: string
+}) {
+  return (
+    <div>
+      <div className="text-[11px] text-muted mb-1">
+        {label} {required && <span className="text-blue">*</span>}
+      </div>
+      <textarea
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        rows={3}
+        className={`${input} w-full font-mono text-[11px] leading-relaxed`}
+      />
+    </div>
+  )
+}
+
 export default function Datasets() {
   const [datasets, setDatasets] = useState<Dataset[] | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [mode, setMode] = useState<'csv' | 'sql'>('csv')
+
   const [name, setName] = useState('')
   const [movements, setMovements] = useState<File | null>(null)
   const [accounts, setAccounts] = useState<File | null>(null)
   const [parties, setParties] = useState<File | null>(null)
+
+  const [dsn, setDsn] = useState('')
+  const [qMovements, setQMovements] = useState('')
+  const [qAccounts, setQAccounts] = useState('')
+  const [qParties, setQParties] = useState('')
+  const [connStatus, setConnStatus] = useState('')
+
   const [busy, setBusy] = useState(false)
 
   const reload = () =>
@@ -67,27 +110,58 @@ export default function Datasets() {
     reload()
   }, [])
 
-  const submit = async () => {
+  const noticeFor = (r: ImportResult & { refreshed?: boolean }) =>
+    `${r.refreshed ? 'Dataset atualizado' : `Dataset '${r.name}' importado e ativado`} — ` +
+    `${r.n_movements} movimentações, ${r.n_accounts} contas, ${r.n_alerts} alertas gerados pelos detectores.` +
+    (r.schedules_disabled ? ` ${r.schedules_disabled} monitoramento(s) desativado(s).` : '')
+
+  const submitCsv = async () => {
     if (!name.trim() || !movements) return
     setBusy(true)
     setError('')
     setNotice('')
     try {
-      const r: ImportResult = await importDataset(name.trim(), {
-        movements,
-        accounts,
-        parties,
-      })
-      setNotice(
-        `Dataset '${r.name}' importado e ativado — ${r.n_movements} movimentações, ` +
-          `${r.n_accounts} contas, ${r.n_alerts} alertas gerados pelos detectores.` +
-          (r.schedules_disabled ? ` ${r.schedules_disabled} monitoramento(s) desativado(s).` : ''),
-      )
+      const r = await importDataset(name.trim(), { movements, accounts, parties })
+      setNotice(noticeFor(r))
       setName('')
       setMovements(null)
       setAccounts(null)
       setParties(null)
       await reload()
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const submitSql = async () => {
+    if (!name.trim() || !dsn.trim() || !qMovements.trim()) return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const r = await importSqlDataset(name.trim(), dsn.trim(), {
+        movements: qMovements,
+        accounts: qAccounts.trim() || null,
+        parties: qParties.trim() || null,
+      })
+      setNotice(noticeFor(r))
+      await reload()
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const checkConn = async () => {
+    setBusy(true)
+    setConnStatus('')
+    setError('')
+    try {
+      await testConnection(dsn.trim())
+      setConnStatus('conexão ok')
     } catch (e) {
       setError(String(e))
     } finally {
@@ -104,6 +178,20 @@ export default function Datasets() {
         `Dataset '${r.name}' ativado.` +
           (r.schedules_disabled ? ` ${r.schedules_disabled} monitoramento(s) desativado(s).` : ''),
       )
+      await reload()
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const refresh = async (n: string) => {
+    setBusy(true)
+    setError('')
+    try {
+      const r = await refreshDataset(n)
+      setNotice(noticeFor(r))
       await reload()
     } catch (e) {
       setError(String(e))
@@ -133,41 +221,119 @@ export default function Datasets() {
       <header>
         <h1 className="font-serif text-2xl font-light text-ink">Datasets</h1>
         <p className="text-sm text-muted mt-1">
-          Importe CSVs no contrato Varda — a base ativa alimenta detectores, alertas, exploração e o
-          agente.
+          Importe CSVs ou conecte uma fonte SQL — a base ativa alimenta detectores, alertas,
+          exploração e o agente.
         </p>
       </header>
 
       <div className="bg-white border border-edge rounded-xl p-4 space-y-3">
-        <div className="text-[11px] uppercase tracking-wider text-muted font-medium">
-          Importar dataset
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
-          <div>
-            <div className="text-[11px] text-muted mb-1">nome</div>
-            <input
-              className={`${input} w-full`}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="ex.: fraude-2026-01"
-            />
+        <div className="flex items-center gap-2">
+          <div className="text-[11px] uppercase tracking-wider text-muted font-medium mr-2">
+            Importar dataset
           </div>
-          <FilePicker label="movements.csv" required file={movements} onPick={setMovements} />
-          <FilePicker label="accounts.csv (opcional)" file={accounts} onPick={setAccounts} />
-          <FilePicker label="parties.csv (opcional)" file={parties} onPick={setParties} />
+          {(['csv', 'sql'] as const).map((m) => (
+            <button
+              key={m}
+              onClick={() => setMode(m)}
+              className={`text-[11px] font-semibold rounded-full px-3 py-1 border transition-colors ${
+                mode === m
+                  ? 'text-blue border-blue/40 bg-blue-tint'
+                  : 'text-muted border-edge bg-surface hover:text-ink'
+              }`}
+            >
+              {m === 'csv' ? 'Upload CSV' : 'Fonte SQL'}
+            </button>
+          ))}
         </div>
-        <div className="flex items-center gap-3">
-          <button
-            onClick={submit}
-            disabled={busy || !name.trim() || !movements}
-            className="text-xs bg-yellow text-ink font-semibold rounded-lg px-4 py-2 hover:brightness-95 transition-colors disabled:opacity-40"
-          >
-            {busy ? 'importando…' : 'Importar e ativar'}
-          </button>
-          <span className="text-[11px] text-muted">
-            Só movements.csv é obrigatório — contas e partes faltantes são derivadas dos endpoints.
-          </span>
+
+        <div className="max-w-xs">
+          <div className="text-[11px] text-muted mb-1">nome</div>
+          <input
+            className={`${input} w-full`}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="ex.: fraude-2026-01"
+          />
         </div>
+
+        {mode === 'csv' ? (
+          <>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+              <FilePicker label="movements.csv" required file={movements} onPick={setMovements} />
+              <FilePicker label="accounts.csv (opcional)" file={accounts} onPick={setAccounts} />
+              <FilePicker label="parties.csv (opcional)" file={parties} onPick={setParties} />
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                onClick={submitCsv}
+                disabled={busy || !name.trim() || !movements}
+                className="text-xs bg-yellow text-ink font-semibold rounded-lg px-4 py-2 hover:brightness-95 transition-colors disabled:opacity-40"
+              >
+                {busy ? 'importando…' : 'Importar e ativar'}
+              </button>
+              <span className="text-[11px] text-muted">
+                Só movements.csv é obrigatório — contas e partes faltantes são derivadas dos endpoints.
+              </span>
+            </div>
+          </>
+        ) : (
+          <>
+            <div>
+              <div className="text-[11px] text-muted mb-1">DSN (connection string)</div>
+              <input
+                className={`${input} w-full font-mono text-[11px]`}
+                value={dsn}
+                onChange={(e) => {
+                  setDsn(e.target.value)
+                  setConnStatus('')
+                }}
+                placeholder="postgres://user:senha@host:5432/db  ·  mysql://…  ·  sqlite:///caminho.db"
+              />
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <QueryBox
+                label="query movements"
+                required
+                value={qMovements}
+                onChange={setQMovements}
+                placeholder={'SELECT id AS movement_id, src AS source_account_id,\n  dst AS destination_account_id, amount AS amount_minor,\n  currency, settled_at FROM transactions'}
+              />
+              <QueryBox
+                label="query accounts (opcional)"
+                value={qAccounts}
+                onChange={setQAccounts}
+                placeholder={'SELECT id AS account_id, owner AS party_id,\n  kind AS account_type FROM accounts'}
+              />
+              <QueryBox
+                label="query parties (opcional)"
+                value={qParties}
+                onChange={setQParties}
+                placeholder={'SELECT id AS party_id, doc_type AS tax_number_type,\n  doc AS tax_number FROM owners'}
+              />
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                onClick={submitSql}
+                disabled={busy || !name.trim() || !dsn.trim() || !qMovements.trim()}
+                className="text-xs bg-yellow text-ink font-semibold rounded-lg px-4 py-2 hover:brightness-95 transition-colors disabled:opacity-40"
+              >
+                {busy ? 'importando…' : 'Importar e ativar'}
+              </button>
+              <button
+                onClick={checkConn}
+                disabled={busy || !dsn.trim()}
+                className="text-xs border border-edge text-ink rounded-lg px-3 py-2 hover:border-blue/60 transition-colors disabled:opacity-40"
+              >
+                testar conexão
+              </button>
+              {connStatus && <span className="text-[11px] text-green-700">{connStatus}</span>}
+              <span className="text-[11px] text-muted">
+                As queries ficam salvas — o dataset pode ser atualizado depois via refresh.
+              </span>
+            </div>
+          </>
+        )}
+
         {notice && (
           <div className="text-xs text-green-700 bg-green-50 border border-green-200 rounded-lg px-3 py-2 whitespace-pre-line">
             {notice}
@@ -198,6 +364,9 @@ export default function Datasets() {
               <tr key={d.name} className="border-b border-edge/50 last:border-0">
                 <td className="px-4 py-2.5">
                   <span className="font-medium text-ink">{d.name}</span>
+                  <span className="ml-2 text-[10px] font-semibold uppercase tracking-wider border rounded px-1.5 py-0.5 text-muted border-edge bg-surface">
+                    {KIND_LABEL[d.kind] ?? d.kind}
+                  </span>
                   {d.active ? (
                     <span className="ml-2 text-[10px] font-semibold uppercase tracking-wider border rounded-full px-2 py-0.5 text-blue border-blue/40 bg-blue-tint">
                       ativo
@@ -209,6 +378,9 @@ export default function Datasets() {
                       </span>
                     )
                   )}
+                  {d.dsn_masked && (
+                    <div className="text-[10px] text-muted font-mono mt-0.5">{d.dsn_masked}</div>
+                  )}
                 </td>
                 <td className="px-4 py-2.5 tabular-nums text-muted">{d.n_parties}</td>
                 <td className="px-4 py-2.5 tabular-nums text-muted">{d.n_accounts}</td>
@@ -216,6 +388,15 @@ export default function Datasets() {
                 <td className="px-4 py-2.5 tabular-nums text-muted">{d.n_alerts}</td>
                 <td className="px-4 py-2.5 text-muted text-xs">{fmtDateTime(d.created_at)}</td>
                 <td className="px-4 py-2.5 text-right space-x-2">
+                  {d.refreshable && (
+                    <button
+                      onClick={() => refresh(d.name)}
+                      disabled={busy}
+                      className="text-[11px] font-semibold text-blue hover:underline disabled:opacity-40"
+                    >
+                      atualizar
+                    </button>
+                  )}
                   {!d.active && (
                     <button
                       onClick={() => activate(d.name)}
@@ -241,15 +422,25 @@ export default function Datasets() {
         </table>
       </div>
 
-      <div className="text-[11px] text-muted leading-relaxed bg-surface border border-edge rounded-xl p-4">
-        <span className="font-semibold text-ink">Contrato:</span> movements.csv exige{' '}
-        <code className="text-[10px]">
-          movement_id, source_account_id, destination_account_id, amount_minor, currency, settled_at
-        </code>
-        . accounts.csv opcional: <code className="text-[10px]">account_id, party_id, account_type</code>.
-        parties.csv opcional:{' '}
-        <code className="text-[10px]">party_id, tax_number_type, tax_number</code>. Ao trocar o
-        dataset ativo, monitoramentos recorrentes são desativados (os ids mudam de base).
+      <div className="text-[11px] text-muted leading-relaxed bg-surface border border-edge rounded-xl p-4 space-y-1.5">
+        <div>
+          <span className="font-semibold text-ink">Contrato:</span> movements exige{' '}
+          <code className="text-[10px]">
+            movement_id, source_account_id, destination_account_id, amount_minor, currency,
+            settled_at
+          </code>
+          . accounts opcional: <code className="text-[10px]">account_id, party_id, account_type</code>.
+          parties opcional:{' '}
+          <code className="text-[10px]">party_id, tax_number_type, tax_number</code>. Valem tanto
+          para colunas do CSV quanto para o resultado das queries (use <code className="text-[10px]">AS</code> para
+          renomear).
+        </div>
+        <div>
+          <span className="font-semibold text-ink">Fonte SQL:</span> postgres://, mysql:// e
+          sqlite:/// — a query de movements é obrigatória; contas/partes faltantes são derivadas.
+          Credenciais ficam no servidor e são exibidas mascaradas. Ao trocar o dataset ativo,
+          monitoramentos recorrentes são desativados.
+        </div>
       </div>
     </div>
   )

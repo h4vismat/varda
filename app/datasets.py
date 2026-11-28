@@ -29,6 +29,7 @@ import json
 import re
 import sqlite3
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 try:
     from app import appdb
@@ -191,8 +192,48 @@ def _register(conn, name: str, path: Path, source: dict, counts: dict) -> None:
          counts["n_accounts"], counts["n_movements"], counts["n_alerts"]))
 
 
+def _validate_all(raw: dict[str, list[dict]], errors: list[str]) -> tuple[
+        list[dict], list[dict], list[dict]]:
+    if not raw["movements"]:
+        errors.append("movements é obrigatório (linhas ou query vazia)")
+        return [], [], []
+    movements = _validate_movements(raw["movements"], errors)
+    accounts = _validate_id_table("accounts", raw["accounts"], errors)
+    parties = _validate_id_table("parties", raw["parties"], errors)
+    return movements, accounts, parties
+
+
+def _materialize(conn, slug: str, movements: list[dict], accounts: list[dict],
+                 parties: list[dict], source: dict) -> dict:
+    """Write normalized CSVs, build the queryable DB, run detectors, register
+    and activate the dataset."""
+    dir_path = DATASETS_DIR / slug
+    db_path = dir_path / "varda.db"
+    if conn.execute("SELECT 1 FROM datasets WHERE name=?", (slug,)).fetchone():
+        raise ValueError([f"dataset '{slug}' já existe — escolha outro nome"])
+    dir_path.mkdir(parents=True, exist_ok=True)
+    _write_csv(dir_path / "movements.csv", "movements", movements)
+    _write_csv(dir_path / "accounts.csv", "accounts", accounts)
+    _write_csv(dir_path / "parties.csv", "parties", parties)
+    if db_path.exists():
+        db_path.unlink()
+    _build_db(db_path, dir_path)
+
+    detect_run(db_path)
+    n_alerts = sqlite3.connect(db_path).execute(
+        "SELECT COUNT(*) FROM alerts").fetchone()[0]
+
+    counts = {"n_parties": len(parties), "n_accounts": len(accounts),
+              "n_movements": len(movements), "n_alerts": n_alerts}
+    _register(conn, slug, db_path, source, counts)
+    n_disabled = _activate(conn, slug)
+    conn.commit()
+    return {"name": slug, "active": True, "schedules_disabled": n_disabled,
+            **counts}
+
+
 def import_dataset(name: str, files: dict[str, bytes | None]) -> dict:
-    """Validate uploads, build a queryable DB + alerts, register it and
+    """Validate CSV uploads, build a queryable DB + alerts, register it and
     activate it (disabling schedules bound to the previous dataset)."""
     slug = slugify(name)
     errors: list[str] = []
@@ -207,42 +248,18 @@ def import_dataset(name: str, files: dict[str, bytes | None]) -> dict:
     if errors:
         raise ValueError(errors)
 
-    movements = _validate_movements(raw["movements"], errors)
-    accounts = _validate_id_table("accounts", raw["accounts"], errors)
-    parties = _validate_id_table("parties", raw["parties"], errors)
+    movements, accounts, parties = _validate_all(raw, errors)
     if errors:
         raise ValueError(errors)
-
     accounts, parties = _derive(movements, accounts, parties)
 
-    dir_path = DATASETS_DIR / slug
-    db_path = dir_path / "varda.db"
+    source = {"kind": "csv", "name": name,
+              "files": {t: bool(files.get(t)) for t in REQUIRED},
+              "derived_accounts": sum(1 for a in accounts
+                                      if a["account_type"] == "unknown")}
     conn = appdb.ensure_app_db()
     try:
-        if conn.execute("SELECT 1 FROM datasets WHERE name=?", (slug,)).fetchone():
-            raise ValueError([f"dataset '{slug}' já existe — escolha outro nome"])
-        dir_path.mkdir(parents=True, exist_ok=True)
-        _write_csv(dir_path / "movements.csv", "movements", movements)
-        _write_csv(dir_path / "accounts.csv", "accounts", accounts)
-        _write_csv(dir_path / "parties.csv", "parties", parties)
-        if db_path.exists():
-            db_path.unlink()
-        _build_db(db_path, dir_path)
-
-        detect_run(db_path)
-        n_alerts = sqlite3.connect(db_path).execute(
-            "SELECT COUNT(*) FROM alerts").fetchone()[0]
-
-        counts = {"n_parties": len(parties), "n_accounts": len(accounts),
-                  "n_movements": len(movements), "n_alerts": n_alerts}
-        source = {"name": name, "files": {t: bool(files.get(t)) for t in REQUIRED},
-                  "derived_accounts": sum(1 for a in accounts
-                                          if a["account_type"] == "unknown")}
-        _register(conn, slug, db_path, source, counts)
-        n_disabled = _activate(conn, slug)
-        conn.commit()
-        return {"name": slug, "active": True, "schedules_disabled": n_disabled,
-                **counts}
+        return _materialize(conn, slug, movements, accounts, parties, source)
     finally:
         conn.close()
 
@@ -252,6 +269,183 @@ def _activate(conn, name: str) -> int:
     conn.execute("UPDATE datasets SET active=1 WHERE name=?", (name,))
     cur = conn.execute("UPDATE schedules SET enabled=0 WHERE enabled=1")
     return cur.rowcount
+
+
+# --- sql sources -------------------------------------------------------------
+
+MAX_SQL_ROWS = 500_000
+
+
+def _connect_sql(dsn: str):
+    """Dispatch on DSN scheme -> a DB-API connection. Drivers are lazy imports
+    so a missing dependency reports cleanly instead of breaking the app."""
+    scheme = (u.scheme or "sqlite").lower() if (u := urlparse(dsn)) else "sqlite"
+    if scheme in ("postgres", "postgresql"):
+        try:
+            import psycopg
+        except ImportError:
+            raise ValueError(["driver Postgres ausente — instale psycopg "
+                              "(pip install 'psycopg[binary]')"])
+        return psycopg.connect(dsn)
+    if scheme in ("mysql", "mysql+pymysql", "mariadb"):
+        try:
+            import pymysql
+        except ImportError:
+            raise ValueError(["driver MySQL ausente — instale pymysql "
+                              "(pip install pymysql)"])
+        return pymysql.connect(
+            host=u.hostname or "localhost", port=u.port or 3306,
+            user=unquote(u.username or ""),
+            password=unquote(u.password or ""),
+            database=u.path.lstrip("/") or None,
+            connect_timeout=15, read_timeout=60)
+    if scheme in ("sqlite", "sqlite3", "file"):
+        path = unquote(u.path or dsn)
+        p = Path(path)
+        if not p.is_absolute():
+            p = (ROOT / path).resolve()
+        if not p.exists():
+            raise ValueError([f"arquivo sqlite não existe: {p}"])
+        return sqlite3.connect(p)
+    raise ValueError([f"scheme '{scheme}' não suportado — use postgres://, "
+                      "mysql:// ou sqlite:///"])
+
+
+def _fetch_query(dsn: str, sql: str) -> list[dict]:
+    """Run a user query and return rows as dicts with stringified values,
+    capped at MAX_SQL_ROWS."""
+    conn = _connect_sql(dsn)
+    try:
+        cur = conn.cursor()
+        cur.execute(sql)
+        cols = [d[0] for d in cur.description or []]
+        rows = cur.fetchmany(MAX_SQL_ROWS + 1)
+        if len(rows) > MAX_SQL_ROWS:
+            raise ValueError([f"query retornou mais de {MAX_SQL_ROWS:,} linhas "
+                              "— refine com WHERE/LIMIT"])
+        return [{c: ("" if v is None else str(v)) for c, v in zip(cols, r)}
+                for r in rows]
+    finally:
+        conn.close()
+
+
+def mask_dsn(dsn: str) -> str:
+    """postgres://user:••••@host:5432/db — credentials never leave the server."""
+    try:
+        u = urlparse(dsn)
+        host = u.hostname or ""
+        if u.port:
+            host += f":{u.port}"
+        user = f"{u.username}:••••@" if u.username else ""
+        return f"{u.scheme}://{user}{host}{u.path}"
+    except Exception:
+        return "••••"
+
+
+def _validate_sql_rows(table: str, rows: list[dict], errors: list[str]) -> None:
+    if rows:
+        missing = [c for c in REQUIRED[table] if c not in rows[0]]
+        if missing:
+            errors.append(f"query {table}: colunas ausentes no resultado: "
+                          f"{', '.join(missing)}")
+
+
+def _ingest_sql(name: str, dsn: str, queries: dict[str, str | None],
+                registry_row=None) -> dict:
+    """Shared by import_sql_dataset and refresh_dataset: run the queries,
+    validate, rebuild. registry_row=None creates a new dataset; otherwise
+    refreshes in place."""
+    slug = slugify(name)
+    errors: list[str] = []
+    raw: dict[str, list[dict]] = {"movements": [], "accounts": [], "parties": []}
+    for table in ("movements", "accounts", "parties"):
+        sql = (queries.get(table) or "").strip()
+        if not sql:
+            continue
+        try:
+            raw[table] = _fetch_query(dsn, sql)
+        except ValueError as e:
+            errors += e.args[0] if e.args else [str(e)]
+        except Exception as e:  # noqa: BLE001 — driver errors surfaced verbatim
+            errors.append(f"query {table}: {e}")
+    for table in ("movements", "accounts", "parties"):
+        _validate_sql_rows(table, raw[table], errors)
+    if errors:
+        raise ValueError(errors)
+
+    movements, accounts, parties = _validate_all(raw, errors)
+    if errors:
+        raise ValueError(errors)
+    accounts, parties = _derive(movements, accounts, parties)
+
+    source = {"kind": "sql", "name": name, "dsn": dsn, "queries": queries,
+              "derived_accounts": sum(1 for a in accounts
+                                      if a["account_type"] == "unknown")}
+    conn = appdb.ensure_app_db()
+    try:
+        if registry_row is None:
+            return _materialize(conn, slug, movements, accounts, parties, source)
+
+        # refresh in place: rebuild the DB, update counts + stored queries
+        dir_path = DATASETS_DIR / slug
+        db_path = dir_path / "varda.db"
+        _write_csv(dir_path / "movements.csv", "movements", movements)
+        _write_csv(dir_path / "accounts.csv", "accounts", accounts)
+        _write_csv(dir_path / "parties.csv", "parties", parties)
+        if db_path.exists():
+            db_path.unlink()
+        _build_db(db_path, dir_path)
+        detect_run(db_path)
+        n_alerts = sqlite3.connect(db_path).execute(
+            "SELECT COUNT(*) FROM alerts").fetchone()[0]
+        counts = {"n_parties": len(parties), "n_accounts": len(accounts),
+                  "n_movements": len(movements), "n_alerts": n_alerts}
+        conn.execute(
+            "UPDATE datasets SET source=?, n_parties=?, n_accounts=?, "
+            "n_movements=?, n_alerts=? WHERE name=?",
+            (json.dumps(source), counts["n_parties"], counts["n_accounts"],
+             counts["n_movements"], counts["n_alerts"], slug))
+        conn.commit()
+        return {"name": slug, "refreshed": True, **counts}
+    finally:
+        conn.close()
+
+
+def import_sql_dataset(name: str, dsn: str, queries: dict[str, str | None]) -> dict:
+    """Create a dataset from SQL queries fulfilling the contract:
+    'movements' is required, 'accounts'/'parties' optional."""
+    if not (queries.get("movements") or "").strip():
+        raise ValueError(["a query 'movements' é obrigatória"])
+    return _ingest_sql(name, dsn, queries)
+
+
+def refresh_dataset(name: str) -> dict:
+    """Re-run the stored SQL queries and rebuild the dataset in place."""
+    slug = slugify(name)
+    conn = appdb.ensure_app_db()
+    try:
+        row = conn.execute("SELECT * FROM datasets WHERE name=?", (slug,)).fetchone()
+        if not row:
+            raise KeyError(slug)
+        source = json.loads(row["source"] or "{}")
+    finally:
+        conn.close()
+    if source.get("kind") != "sql":
+        raise ValueError([f"dataset '{slug}' não veio de fonte SQL — "
+                          "importe novamente para atualizar"])
+    return _ingest_sql(slug, source["dsn"], source.get("queries") or {},
+                       registry_row=row)
+
+
+def test_connection(dsn: str) -> dict:
+    conn = _connect_sql(dsn)
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT 1")
+        cur.fetchone()
+        return {"ok": True}
+    finally:
+        conn.close()
 
 
 def activate_dataset(name: str) -> dict:
@@ -294,7 +488,16 @@ def list_datasets() -> list[dict]:
     conn = appdb.ensure_app_db()
     try:
         rows = conn.execute("SELECT * FROM datasets ORDER BY created_at").fetchall()
-        return [{**dict(r), "exists": Path(r["path"]).exists()} for r in rows]
+        out = []
+        for r in rows:
+            source = json.loads(r["source"] or "{}")
+            kind = source.get("kind", "builtin" if source.get("builtin") else "csv")
+            dsn = source.get("dsn", "")
+            out.append({**dict(r), "kind": kind,
+                        "refreshable": kind == "sql",
+                        "dsn_masked": mask_dsn(dsn) if dsn else None,
+                        "exists": Path(r["path"]).exists()})
+        return out
     finally:
         conn.close()
 

@@ -379,6 +379,44 @@ async def api_import_dataset(
         raise HTTPException(422, {"errors": [str(e)]})
 
 
+class SqlImportRequest(BaseModel):
+    name: str
+    dsn: str
+    queries: dict[str, str | None]  # movements required; accounts/parties optional
+
+
+@app.post("/api/datasets/import-sql", status_code=201)
+def api_import_sql_dataset(req: SqlImportRequest):
+    try:
+        return datasets.import_sql_dataset(req.name, req.dsn, req.queries)
+    except ValueError as e:
+        raise HTTPException(422, {"errors": e.args[0] if e.args else str(e)})
+
+
+class TestConnectionRequest(BaseModel):
+    dsn: str
+
+
+@app.post("/api/datasets/test-connection")
+def api_test_connection(req: TestConnectionRequest):
+    try:
+        return datasets.test_connection(req.dsn)
+    except ValueError as e:
+        raise HTTPException(422, {"errors": e.args[0] if e.args else str(e)})
+    except Exception as e:  # noqa: BLE001 — driver errors surfaced verbatim
+        raise HTTPException(422, {"errors": [str(e)]})
+
+
+@app.post("/api/datasets/{name}/refresh")
+def api_refresh_dataset(name: str):
+    try:
+        return datasets.refresh_dataset(name)
+    except KeyError:
+        raise HTTPException(404, "dataset not found")
+    except ValueError as e:
+        raise HTTPException(422, {"errors": e.args[0] if e.args else str(e)})
+
+
 @app.post("/api/datasets/{name}/activate")
 def api_activate_dataset(name: str):
     try:
