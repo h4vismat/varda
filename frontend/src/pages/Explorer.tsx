@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import ForceGraph2D from 'react-force-graph-2d'
 import { getAlerts, getEgo, type Alert, type Ego } from '../api'
-import Mascot from '../components/Mascot'
 import Money from '../components/Money'
 import { brl, brlCompact, fmtDateTime, patternTitle, shortId } from '../lib/format'
 
@@ -159,7 +158,7 @@ export default function Explorer() {
 
       {!center && (
         <div className="bg-white border border-edge rounded-xl p-8 text-muted text-sm flex flex-col items-center gap-3">
-          <Mascot size={64} />
+          <img src="/logo.png" alt="Varda" className="w-20 h-20 rounded-xl" />
           Escolha o hub de um alerta ou cole um ID de conta para explorar a rede.
         </div>
       )}

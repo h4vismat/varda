@@ -3,7 +3,6 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { getAlerts, type Alert, type Verdict } from '../api'
 import { MessageSquare } from 'lucide-react'
 import { useChat } from '../chat/ChatContext'
-import Mascot from '../components/Mascot'
 import Money from '../components/Money'
 import { ErrorState, Skeleton } from '../components/States'
 import { fmtDateTime, patternTitle, severityLabel, severityPill, shortId, verdictLabel, verdictPill } from '../lib/format'
@@ -166,7 +165,7 @@ export default function Alerts() {
         </table>
         {alerts?.length === 0 && (
           <div className="p-8 text-center text-sm text-muted flex flex-col items-center gap-2">
-            <Mascot size={56} />
+            <img src="/logo.png" alt="Varda" className="w-16 h-16 rounded-xl" />
             Nenhum alerta corresponde aos filtros.
           </div>
         )}
