@@ -78,6 +78,11 @@ def slack_manifest(base: str) -> dict:
             "background_color": "#0f172a",
         },
         "features": {
+            "app_home": {  # required for the message.im subscription to deliver DMs
+                "home_tab_enabled": False,
+                "messages_tab_enabled": True,
+                "messages_tab_read_only_enabled": False,
+            },
             "bot_user": {"display_name": "Varda", "always_online": True},
         },
         "oauth_config": {
