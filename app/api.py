@@ -444,7 +444,10 @@ async def slack_hook(request: Request):
         return {"ok": True}
 
     event = payload.get("event") or {}
-    if payload.get("type") == "event_callback" and event.get("type") == "app_mention":
+    is_mention = event.get("type") == "app_mention"
+    is_dm = (event.get("type") == "message" and event.get("channel_type") == "im"
+             and not event.get("bot_id"))
+    if payload.get("type") == "event_callback" and (is_mention or is_dm):
         threading.Thread(target=_handle_slack_event, args=(event,), daemon=True).start()
     return {"ok": True}
 
