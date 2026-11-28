@@ -42,10 +42,6 @@ const SECTIONS: {
     desc: 'Qualquer pessoa adiciona o Varda ao próprio workspace com "Add to Slack" — menções a @Varda abrem investigações e os relatórios voltam no canal. Eventos chegam via Socket Mode ou pelo endpoint HTTP.',
     fields: [{ key: 'slack_enabled', label: 'Ativado' }],
     advanced: [
-      { key: 'slack_client_id', label: 'Client ID', placeholder: 'do app em api.slack.com' },
-      { key: 'slack_client_secret', label: 'Client secret', secret: true },
-      { key: 'slack_app_token', label: 'App token (xapp-…, socket mode)', secret: true },
-      { key: 'slack_signing_secret', label: 'Signing secret (endpoint HTTP)', secret: true },
       { key: 'slack_bot_token', label: 'Bot token manual (xoxb-…)', secret: true },
       { key: 'slack_channel', label: 'Canal padrão p/ relatórios', placeholder: '#aml ou C0123…' },
     ],
@@ -244,8 +240,8 @@ export default function Settings() {
       <header>
         <h1 className="font-serif text-2xl font-light text-ink">Configurações</h1>
         <p className="text-sm text-muted mt-1">
-          Conecte workspaces Slack e ajuste o comportamento do agente. Credenciais de OAuth e
-          Resend vêm do .env / fly secrets.
+          Conecte workspaces Slack e ajuste o comportamento do agente. Credenciais do app
+          Slack, OAuth e Resend vêm do .env / fly secrets.
         </p>
       </header>
 
@@ -346,23 +342,38 @@ export default function Settings() {
                   <a className="text-blue hover:underline" href="/api/slack/manifest.json" download="varda-slack-manifest.json">
                     manifest pronto
                   </a>
-                  , crie o app em api.slack.com → "From a manifest" e informe o Client ID/secret
-                  abaixo (ou via SLACK_CLIENT_ID/SLACK_CLIENT_SECRET no .env).
+                  , crie o app em api.slack.com → "From a manifest" e configure
+                  SLACK_CLIENT_ID/SLACK_CLIENT_SECRET no .env (ou fly secrets).
                 </p>
               )}
               {sec.advanced && (
                 <details className="border border-edge rounded-lg px-3 py-2 group">
                   <summary className="text-xs text-muted cursor-pointer select-none">
-                    Configuração manual (avançado) — credenciais do app e modo Socket/HTTP
+                    Configuração manual (avançado) — credenciais via env e modo Socket/HTTP
                   </summary>
                   <div className="pt-3 space-y-3">
                     <p className="text-[11px] text-muted">
-                      Uso do operador: Client ID/secret habilitam o "Add to Slack"; app token
-                      habilita Socket Mode; signing secret protege o endpoint HTTP
+                      Credenciais do app vêm de variáveis de ambiente (.env / fly secrets):
+                      SLACK_CLIENT_ID/SECRET habilitam o "Add to Slack", SLACK_APP_TOKEN
+                      habilita Socket Mode e SLACK_SIGNING_SECRET protege o endpoint HTTP
                       (POST {cfg.urls?.slack_hook ?? '/api/hooks/slack'}). Bot token/canal
-                      manuais são um fallback de workspace único — instalações via OAuth
-                      guardam os próprios tokens por workspace.
+                      manuais abaixo são um fallback de workspace único — instalações via
+                      OAuth guardam os próprios tokens por workspace.
                     </p>
+                    <div className="text-[11px] font-mono text-muted space-y-0.5">
+                      {(
+                        [
+                          ['slack_client_id', 'SLACK_CLIENT_ID'],
+                          ['slack_client_secret', 'SLACK_CLIENT_SECRET'],
+                          ['slack_app_token', 'SLACK_APP_TOKEN'],
+                          ['slack_signing_secret', 'SLACK_SIGNING_SECRET'],
+                        ] as const
+                      ).map(([key, env]) => (
+                        <div key={key}>
+                          {env}: {cfg.settings[key]?.set ? `configurado ${cfg.settings[key].value}` : 'não configurado'}
+                        </div>
+                      ))}
+                    </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       {sec.advanced.map(renderField)}
                     </div>

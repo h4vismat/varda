@@ -227,6 +227,8 @@ export interface SettingView {
   set: boolean
   secret: boolean
   value: string
+  /** managed by environment variables — not editable via the API/UI */
+  env?: boolean
 }
 
 export interface SlackInstallation {

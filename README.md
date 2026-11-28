@@ -97,8 +97,10 @@ come from `.env`/fly secrets — Slack is the exception, manageable in Settings:
   button in Settings (also offered during onboarding). Create the Slack app
   once at api.slack.com → "From a manifest" using the ready-made
   `GET /api/slack/manifest.json`, set `SLACK_CLIENT_ID`/`SLACK_CLIENT_SECRET`
-  (env or Settings → advanced), then each workspace install via the OAuth v2
-  flow (`/api/oauth/slack/start` → `…/callback`) lands as a row in
+  in `.env`/fly secrets (app credentials are env-only, never editable in the
+  UI — same for `SLACK_APP_TOKEN`/`SLACK_SIGNING_SECRET`), then each workspace
+  install via the OAuth v2 flow (`/api/oauth/slack/start` → `…/callback`)
+  lands as a row in
   `slack_installations` — bot token, team name and default channel per
   workspace, so multiple workspaces can be connected at once. Events are
   routed by `team_id`, replies and reports use that workspace's token, and
