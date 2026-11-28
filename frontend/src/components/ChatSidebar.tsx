@@ -153,7 +153,7 @@ export default function ChatSidebar() {
       <div className="flex-1 overflow-y-auto px-3 py-3 flex flex-col gap-3">
         {messages.length === 0 && (
           <div className="text-xs text-muted space-y-2 mt-2">
-            <div className="flex justify-center py-2"><Mascot size={72} /></div>
+            <div className="flex justify-center py-2"><img src="/logo.png" alt="Varda" className="w-20 h-20 rounded-xl" /></div>
             <p>O investigador pode consultar o dataset ao vivo com ferramentas — cada consulta vira um cartão de evidência.</p>
             <div className="space-y-1">
               {(scope === 'global'

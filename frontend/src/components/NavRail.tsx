@@ -1,6 +1,5 @@
 import { Gauge, LayoutDashboard, ListFilter, Network, Radar, Settings } from 'lucide-react'
 import { NavLink } from 'react-router-dom'
-import Mascot from './Mascot'
 
 const link =
   'relative flex flex-col items-center gap-1 py-3 rounded-lg text-[10px] tracking-wide transition-colors'
@@ -9,7 +8,7 @@ export default function NavRail() {
   return (
     <nav className="w-[72px] shrink-0 border-r border-edge bg-white flex flex-col">
       <div className="px-2 py-4 border-b border-edge text-center">
-        <Mascot size={30} />
+        <img src="/logo.png" alt="Varda" className="w-8 h-8 mx-auto rounded" />
         <div className="font-serif italic text-sm text-ink mt-1">Varda</div>
       </div>
       <div className="flex flex-col gap-1 p-2 mt-1">

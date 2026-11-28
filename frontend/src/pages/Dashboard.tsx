@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { getStats, type Stats } from '../api'
+import Money from '../components/Money'
 import { ErrorState, Skeleton } from '../components/States'
-import { brl, fmtDate, patternTitle } from '../lib/format'
+import { fmtDate, patternTitle } from '../lib/format'
 
 const SEV = [
   { key: 'high', label: 'Alta', cls: 'text-red', bar: 'bg-red' },
@@ -11,11 +12,11 @@ const SEV = [
   { key: 'low', label: 'Baixa', cls: 'text-blue', bar: 'bg-blue' },
 ]
 
-function StatCard({ label, value, sub, accent = false }: { label: string; value: string; sub?: string; accent?: boolean }) {
+function StatCard({ label, value, sub, accent = false }: { label: string; value: React.ReactNode; sub?: string; accent?: boolean }) {
   return (
     <div className={`bg-white border border-edge rounded-xl px-4 py-3 ${accent ? 'border-l-4 border-l-yellow' : ''}`}>
       <div className="text-[11px] uppercase tracking-wider text-muted">{label}</div>
-      <div className="text-2xl font-semibold text-ink mt-0.5">{value}</div>
+      <div className="font-semibold text-ink mt-0.5" style={{ fontSize: 'clamp(1.25rem, 2vw, 1.75rem)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{value}</div>
       {sub && <div className="text-[11px] text-muted mt-0.5">{sub}</div>}
     </div>
   )
@@ -51,7 +52,7 @@ export default function Dashboard() {
         <StatCard label="Partes" value={stats.parties.toLocaleString()} />
         <StatCard label="Contas" value={stats.accounts.toLocaleString()} />
         <StatCard label="Movimentações" value={stats.movements.toLocaleString()} />
-        <StatCard label="Volume" value={brl(stats.volume_minor)} />
+        <StatCard label="Volume" value={<Money minor={stats.volume_minor} />} />
         <StatCard label="Alertas abertos" value={String(stats.alerts)} sub="em todos os padrões" accent />
       </section>
 
@@ -124,7 +125,7 @@ export default function Dashboard() {
               )}
               <p className="text-xs text-muted mt-2 leading-relaxed">{p.description}</p>
               <div className="text-[11px] text-muted mt-3">
-                Volume sinalizado <span className="text-ink font-medium">{brl(p.total_minor)}</span>
+                Volume sinalizado <Money minor={p.total_minor} className="text-ink font-medium" />
               </div>
             </Link>
           ))}
