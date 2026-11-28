@@ -4,12 +4,15 @@ varda is a local anti-money-laundering (AML) demo. It loads the bundled parties,
 
 ## Getting started
 
-You need [Git](https://git-scm.com/), Bash, and Python 3.10 or newer with the standard-library `sqlite3` module. The command-line pipeline uses only the Python standard library: you do not need to install `requirements.txt`, start a database server, or create a `.env` file. No `OPENAI_API_KEY` is needed.
+You need [Git](https://git-scm.com/), Bash, and Python 3.10 or newer. The command-line pipeline (ingest/detect/evaluate) uses only the standard library; the dashboard and LLM features need `requirements.txt` installed:
 
 ```sh
 git clone https://github.com/h4vismat/varda.git
 cd varda
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
+
+For LLM investigation features, put `OPENAI_API_KEY` in `.env` at the repo root (see `.env.example`) or export it. For the React console (`--react`), you also need Node.js.
 
 ## Run the demo
 
@@ -25,7 +28,10 @@ The script uses `.venv/bin/python` if it exists and is executable, otherwise it 
 2. **Detect:** Store alerts and their supporting movements in the database.
 3. **Evaluate:** Compare alerts with `datasets/evaluation/` and write `data/eval_report.json`. The terminal summary includes planted cases detected and benign controls flagged.
 
-This checkout does not include the dashboard or LLM triage module. A warning about a missing API key and a note that the dashboard did not launch are expected on a fresh checkout.
+It then launches the Streamlit dashboard (`app/Home.py`). Flags:
+
+- `--triage` — run the LLM batch triage over the alert queue first (needs `OPENAI_API_KEY`; verdicts persist in the database)
+- `--react` — also start the FastAPI backend on :8000 and the React console (vite dev) on :5173 alongside Streamlit
 
 ## Contributing
 
