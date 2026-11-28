@@ -260,12 +260,15 @@ def _alert_accounts(data_conn, alert_id: str) -> list[str]:
     return sorted(ids)
 
 
-def _deliver_to(channel: str, target: str | None) -> dict:
+def _deliver_to(channel: str, target: str | None,
+                team_id: str | None = None) -> dict:
     """Normalized delivery target carried on the investigation's requester,
     consumed by _auto_deliver when the run finishes."""
     deliver_to = {"kind": channel, "target": target}
     if channel == "slack":
         deliver_to["channel"] = target
+        if team_id:
+            deliver_to["team_id"] = team_id
     return deliver_to
 
 
@@ -292,9 +295,11 @@ def _auto_deliver(investigation_id: str, source: str, target: dict | None) -> No
 
         if kind == "slack" and integ.enabled(settings, "slack_enabled"):
             notify.slack_post_message(
-                settings, headline, channel=target.get("channel"))
+                settings, headline, channel=target.get("channel"),
+                team_id=target.get("team_id"))
             notify.deliver_report(conn, report, "slack",
-                                  target=target.get("channel"))
+                                  target=target.get("channel"),
+                                  team_id=target.get("team_id"))
         elif kind == "resend":
             notify.deliver_report(conn, report, "resend",
                                   target=target.get("target"))
@@ -367,7 +372,9 @@ def start_investigation(
 def start_scheduled_run(sched: dict) -> str:
     """Fire one investigation run for a recurring schedule."""
     requester = dict(sched.get("requester") or {})
-    requester["deliver_to"] = _deliver_to(sched["channel"], sched.get("target"))
+    origin = requester.get("deliver_to") or {}  # workspace the schedule came from
+    requester["deliver_to"] = _deliver_to(
+        sched["channel"], sched.get("target"), team_id=origin.get("team_id"))
     return start_investigation(
         subject=sched.get("subject") or f"Monitoramento recorrente {sched['schedule_id']}",
         account_ids=sched.get("account_ids") or None,
@@ -391,7 +398,9 @@ def _resolve_schedule_target(channel: str, parsed: dict, source: str,
         if parsed.get("email"):
             return parsed["email"]
         if source == "slack" and requester.get("user"):
-            email = notify.slack_user_email(settings, requester["user"])
+            email = notify.slack_user_email(
+                settings, requester["user"],
+                team_id=(requester.get("deliver_to") or {}).get("team_id"))
             if email:
                 return email
         return settings.get("resend_to") or None

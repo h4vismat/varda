@@ -37,9 +37,11 @@ def _dedupe(event_id: str) -> bool:
         return False
 
 
-def _dispatch_event(event: dict, settings: dict[str, str]) -> None:
+def _dispatch_event(event: dict, settings: dict[str, str],
+                    team_id: str | None = None) -> None:
     """Accept channel @mentions and direct messages to the bot.
-    DMs arrive as message events with channel_type=im (no <@bot> tag needed)."""
+    DMs arrive as message events with channel_type=im (no <@bot> tag needed).
+    team_id picks the workspace install whose bot token answers."""
     is_mention = event.get("type") == "app_mention"
     is_dm = (event.get("type") == "message"
              and event.get("channel_type") == "im"
@@ -56,14 +58,16 @@ def _dispatch_event(event: dict, settings: dict[str, str]) -> None:
             requester={
                 "user": event.get("user"),
                 "channel": channel,
-                "deliver_to": {"kind": "slack", "channel": channel},
+                "deliver_to": {"kind": "slack", "channel": channel,
+                               "team_id": team_id},
             },
         )
-        notify.slack_post_message(settings, result["reply"], channel=channel)
+        notify.slack_post_message(
+            settings, result["reply"], channel=channel, team_id=team_id)
     except Exception as e:  # noqa: BLE001 - reply with the failure, keep listening
         notify.slack_post_message(
             settings, f"⚠️ Varda falhou ao iniciar a investigação: {e}",
-            channel=channel)
+            channel=channel, team_id=team_id)
 
 
 def _socket_loop(app_token: str, stop: threading.Event) -> None:
@@ -95,12 +99,15 @@ def _socket_loop(app_token: str, stop: threading.Event) -> None:
                     ws.send(json.dumps({"envelope_id": envelope["envelope_id"]}))
                 if envelope.get("type") != "events_api":
                     continue
-                event = (envelope.get("payload") or {}).get("event") or {}
+                payload = envelope.get("payload") or {}
+                event = payload.get("event") or {}
+                team_id = payload.get("team_id")  # which workspace installed us
                 conn = appdb.ensure_app_db()
                 settings = appdb.all_settings(conn)
                 conn.close()
                 threading.Thread(
-                    target=_dispatch_event, args=(event, settings), daemon=True
+                    target=_dispatch_event, args=(event, settings, team_id),
+                    daemon=True,
                 ).start()
         finally:
             try:

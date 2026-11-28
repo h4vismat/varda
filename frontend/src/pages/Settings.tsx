@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   disconnectIntegration,
+  disconnectSlack,
   getDeliveries,
   getIntegrationSettings,
   simulateMention,
@@ -26,19 +27,26 @@ interface FieldDef {
   hint?: string
 }
 
-const SECTIONS: { id: string; title: string; channel?: Channel; desc: string; fields: FieldDef[] }[] = [
+const SECTIONS: {
+  id: string
+  title: string
+  channel?: Channel
+  desc: string
+  fields: FieldDef[]
+  advanced?: FieldDef[]
+}[] = [
   {
     id: 'slack',
     title: 'Slack',
     channel: 'slack',
-    desc: 'Menções a @Varda chegam via Socket Mode (funciona em localhost, sem URL pública) ou pelo endpoint HTTP /api/hooks/slack. Relatórios voltam via chat.postMessage.',
-    fields: [
-      { key: 'slack_enabled', label: 'Ativado' },
+    desc: 'Qualquer pessoa adiciona o Varda ao próprio workspace com "Add to Slack" — menções a @Varda abrem investigações e os relatórios voltam no canal. Eventos chegam via Socket Mode ou pelo endpoint HTTP.',
+    fields: [{ key: 'slack_enabled', label: 'Ativado' }],
+    advanced: [
       { key: 'slack_client_id', label: 'Client ID', placeholder: 'do app em api.slack.com' },
       { key: 'slack_client_secret', label: 'Client secret', secret: true },
-      { key: 'slack_bot_token', label: 'Bot token (xoxb-…)', secret: true },
       { key: 'slack_app_token', label: 'App token (xapp-…, socket mode)', secret: true },
       { key: 'slack_signing_secret', label: 'Signing secret (endpoint HTTP)', secret: true },
+      { key: 'slack_bot_token', label: 'Bot token manual (xoxb-…)', secret: true },
       { key: 'slack_channel', label: 'Canal padrão p/ relatórios', placeholder: '#aml ou C0123…' },
     ],
   },
@@ -108,6 +116,16 @@ export default function Settings() {
     }
   }
 
+  const disconnectInstall = async (teamId: string) => {
+    try {
+      await disconnectSlack(teamId)
+      setCfg(await getIntegrationSettings())
+      setMsg((m) => ({ ...m, [`test_slack_${teamId}`]: 'desconectado' }))
+    } catch (e) {
+      setMsg((m) => ({ ...m, [`test_slack_${teamId}`]: `falhou: ${e}` }))
+    }
+  }
+
   if (error) return <ErrorState error={error} retry={() => { setError(''); load() }} />
   if (!cfg) return <Skeleton rows={4} />
 
@@ -149,17 +167,18 @@ export default function Settings() {
     }
   }
 
-  const test = async (channel: Channel) => {
-    setMsg((m) => ({ ...m, [`test_${channel}`]: 'enviando…' }))
+  const test = async (channel: Channel, teamId?: string, target?: string) => {
+    const key = `test_${channel}${teamId ? `_${teamId}` : ''}`
+    setMsg((m) => ({ ...m, [key]: 'enviando…' }))
     try {
-      const r = await testIntegration(channel)
+      const r = await testIntegration(channel, { team_id: teamId, target })
       setMsg((m) => ({
         ...m,
-        [`test_${channel}`]: r.status === 'failed' ? `falhou: ${r.error}` : `${r.status} ✓`,
+        [key]: r.status === 'failed' ? `falhou: ${r.error}` : `${r.status} ✓`,
       }))
       getDeliveries().then(setDeliveries)
     } catch (e) {
-      setMsg((m) => ({ ...m, [`test_${channel}`]: `falhou: ${e}` }))
+      setMsg((m) => ({ ...m, [key]: `falhou: ${e}` }))
     }
   }
 
@@ -177,12 +196,55 @@ export default function Settings() {
     }
   }
 
+  const renderField = (f: FieldDef) => {
+    const isToggle = f.key.endsWith('_enabled') || f.key === 'auto_deliver'
+    const cur = cfg!.settings[f.key]
+    if (isToggle) {
+      const on = (draft[f.key] ?? cur?.value) === '1'
+      return (
+        <label key={f.key} className="flex items-center gap-2 text-sm text-ink md:col-span-2">
+          <input
+            type="checkbox"
+            checked={on}
+            onChange={(e) => setField(f.key, e.target.checked ? '1' : '0')}
+            className="accent-blue"
+          />
+          {f.label}
+          {f.hint && <span className="text-[11px] text-muted">{f.hint}</span>}
+        </label>
+      )
+    }
+    return (
+      <label key={f.key} className="block">
+        <span className="text-[11px] uppercase tracking-wider text-muted">{f.label}</span>
+        <input
+          className={`${input} mt-1 ${f.secret ? 'font-mono' : ''}`}
+          type={f.secret ? 'password' : 'text'}
+          placeholder={
+            f.secret
+              ? cur?.set
+                ? cur.value // masked preview like ••••abcd
+                : f.placeholder ?? 'não configurado'
+              : f.placeholder
+          }
+          value={fieldValue(f)}
+          onChange={(e) => setField(f.key, e.target.value)}
+        />
+        {f.secret && cur?.set && !touched[f.key] && (
+          <span className="text-[10px] text-muted">em branco = manter atual</span>
+        )}
+      </label>
+    )
+  }
+
+  const installs = cfg.slack_installations ?? []
+
   return (
     <div className="max-w-4xl mx-auto px-8 py-7 space-y-5">
       <header>
         <h1 className="font-serif text-2xl font-light text-ink">Configurações</h1>
         <p className="text-sm text-muted mt-1">
-          Conecte o workspace Slack e ajuste o comportamento do agente. Credenciais de OAuth e
+          Conecte workspaces Slack e ajuste o comportamento do agente. Credenciais de OAuth e
           Resend vêm do .env / fly secrets.
         </p>
       </header>
@@ -207,31 +269,18 @@ export default function Settings() {
                   ● socket mode {cfg.runtime.socket_mode_running ? 'ativo' : 'inativo'}
                 </span>
               )}
-              {sec.id === 'slack' &&
-                (cfg.settings.slack_team_name?.set ? (
-                  <>
-                    <span className="text-[11px] text-muted">
-                      conectado a <span className="text-ink">{cfg.settings.slack_team_name.value}</span>
-                    </span>
-                    <button
-                      onClick={() => disconnect('slack')}
-                      className="text-xs border border-edge rounded-lg px-3 py-1.5 text-muted hover:border-red-300 hover:text-red-600"
-                    >
-                      Desconectar
-                    </button>
-                  </>
-                ) : (
-                  <a href={SLACK_INSTALL_URL}>
-                    <img
-                      alt="Add to Slack"
-                      height="32"
-                      width="111"
-                      src="https://platform.slack-edge.com/img/add_to_slack.png"
-                      srcSet="https://platform.slack-edge.com/img/add_to_slack.png 1x, https://platform.slack-edge.com/img/add_to_slack@2x.png 2x"
-                    />
-                  </a>
-                ))}
-              {sec.channel && (
+              {sec.id === 'slack' && cfg.settings.slack_client_id?.set && (
+                <a href={SLACK_INSTALL_URL}>
+                  <img
+                    alt="Add to Slack"
+                    height="32"
+                    width="111"
+                    src="https://platform.slack-edge.com/img/add_to_slack.png"
+                    srcSet="https://platform.slack-edge.com/img/add_to_slack.png 1x, https://platform.slack-edge.com/img/add_to_slack@2x.png 2x"
+                  />
+                </a>
+              )}
+              {sec.channel && sec.id !== 'slack' && (
                 <button
                   onClick={() => test(sec.channel!)}
                   className="text-xs border border-edge rounded-lg px-3 py-1.5 text-ink hover:border-blue/60"
@@ -249,66 +298,109 @@ export default function Settings() {
             </div>
           </div>
           <p className="text-xs text-muted">{sec.desc}</p>
-          {sec.id === 'slack' && (
-            <p className="text-[11px] font-mono text-muted">
-              endpoint HTTP: POST {cfg.urls?.slack_hook ?? '/api/hooks/slack'}
-            </p>
-          )}
-          {sec.id === 'slack' && !cfg.settings.slack_client_id?.set && !cfg.settings.slack_team_name?.set && (
-            <p className="text-[11px] text-muted">
-              O botão "Add to Slack" precisa de um app Slack: baixe o{' '}
-              <a className="text-blue hover:underline" href="/api/slack/manifest.json" download="varda-slack-manifest.json">
-                manifest pronto
-              </a>
-              , crie o app em api.slack.com → "From a manifest" e informe o Client ID/secret abaixo (ou via
-              SLACK_CLIENT_ID/SLACK_CLIENT_SECRET no .env).
-            </p>
-          )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {sec.fields.map((f) => {
-              const isToggle = f.key.endsWith('_enabled') || f.key === 'auto_deliver'
-              const cur = cfg.settings[f.key]
-              if (isToggle) {
-                const on = (draft[f.key] ?? cur?.value) === '1'
-                return (
-                  <label key={f.key} className="flex items-center gap-2 text-sm text-ink md:col-span-2">
-                    <input
-                      type="checkbox"
-                      checked={on}
-                      onChange={(e) => setField(f.key, e.target.checked ? '1' : '0')}
-                      className="accent-blue"
-                    />
-                    {f.label}
-                    {f.hint && <span className="text-[11px] text-muted">{f.hint}</span>}
-                  </label>
-                )
-              }
-              return (
-                <label key={f.key} className="block">
-                  <span className="text-[11px] uppercase tracking-wider text-muted">{f.label}</span>
-                  <input
-                    className={`${input} mt-1 ${f.secret ? 'font-mono' : ''}`}
-                    type={f.secret ? 'password' : 'text'}
-                    placeholder={
-                      f.secret
-                        ? cur?.set
-                          ? cur.value // masked preview like ••••abcd
-                          : f.placeholder ?? 'não configurado'
-                        : f.placeholder
-                    }
-                    value={fieldValue(f)}
-                    onChange={(e) => setField(f.key, e.target.value)}
-                  />
-                  {f.secret && cur?.set && !touched[f.key] && (
-                    <span className="text-[10px] text-muted">em branco = manter atual</span>
-                  )}
-                </label>
-              )
-            })}
+            {sec.fields.map(renderField)}
           </div>
+          {sec.id === 'slack' && (
+            <div className="space-y-2">
+              {installs.map((inst) => (
+                <div
+                  key={inst.team_id}
+                  className="flex items-center justify-between gap-3 border border-edge rounded-lg px-3 py-2"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm text-ink truncate">{inst.team_name || inst.team_id}</div>
+                    <div className="text-[11px] text-muted font-mono truncate">
+                      {inst.team_id}
+                      {inst.default_channel ? ` · canal ${inst.default_channel}` : ''}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {msg[`test_slack_${inst.team_id}`] && (
+                      <span className="text-[11px] text-muted">{msg[`test_slack_${inst.team_id}`]}</span>
+                    )}
+                    <button
+                      onClick={() => test('slack', inst.team_id)}
+                      className="text-xs border border-edge rounded-lg px-3 py-1.5 text-ink hover:border-blue/60"
+                    >
+                      Testar
+                    </button>
+                    <button
+                      onClick={() => disconnectInstall(inst.team_id)}
+                      className="text-xs border border-edge rounded-lg px-3 py-1.5 text-muted hover:border-red-300 hover:text-red-600"
+                    >
+                      Desconectar
+                    </button>
+                  </div>
+                </div>
+              ))}
+              {installs.length === 0 && (
+                <p className="text-[11px] text-muted">
+                  Nenhum workspace conectado ainda — o botão "Add to Slack" instala o Varda em
+                  qualquer workspace.
+                </p>
+              )}
+              {!cfg.settings.slack_client_id?.set && (
+                <p className="text-[11px] text-muted">
+                  O botão "Add to Slack" precisa de um app Slack: baixe o{' '}
+                  <a className="text-blue hover:underline" href="/api/slack/manifest.json" download="varda-slack-manifest.json">
+                    manifest pronto
+                  </a>
+                  , crie o app em api.slack.com → "From a manifest" e informe o Client ID/secret
+                  abaixo (ou via SLACK_CLIENT_ID/SLACK_CLIENT_SECRET no .env).
+                </p>
+              )}
+              {sec.advanced && (
+                <details className="border border-edge rounded-lg px-3 py-2 group">
+                  <summary className="text-xs text-muted cursor-pointer select-none">
+                    Configuração manual (avançado) — credenciais do app e modo Socket/HTTP
+                  </summary>
+                  <div className="pt-3 space-y-3">
+                    <p className="text-[11px] text-muted">
+                      Uso do operador: Client ID/secret habilitam o "Add to Slack"; app token
+                      habilita Socket Mode; signing secret protege o endpoint HTTP
+                      (POST {cfg.urls?.slack_hook ?? '/api/hooks/slack'}). Bot token/canal
+                      manuais são um fallback de workspace único — instalações via OAuth
+                      guardam os próprios tokens por workspace.
+                    </p>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {sec.advanced.map(renderField)}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => save(sec.advanced!)}
+                        disabled={!!saving}
+                        className="text-xs bg-yellow text-ink font-semibold rounded-lg px-4 py-1.5 hover:brightness-95 disabled:opacity-40"
+                      >
+                        {saving === sec.advanced[0].key ? 'Salvando…' : 'Salvar'}
+                      </button>
+                      <button
+                        onClick={() => test('slack')}
+                        className="text-xs border border-edge rounded-lg px-3 py-1.5 text-ink hover:border-blue/60"
+                      >
+                        Testar
+                      </button>
+                      <button
+                        onClick={() => disconnect('slack')}
+                        className="text-xs border border-edge rounded-lg px-3 py-1.5 text-muted hover:border-red-300 hover:text-red-600"
+                      >
+                        Limpar credenciais manuais
+                      </button>
+                      {msg[sec.advanced[0].key] && (
+                        <span className="text-[11px] text-muted">{msg[sec.advanced[0].key]}</span>
+                      )}
+                      {msg.test_slack && (
+                        <span className="text-[11px] text-muted">teste: {msg.test_slack}</span>
+                      )}
+                    </div>
+                  </div>
+                </details>
+              )}
+            </div>
+          )}
           <div className="flex gap-4 text-[11px]">
             {msg[sec.fields[0].key] && <span className="text-muted">{msg[sec.fields[0].key]}</span>}
-            {sec.channel && msg[`test_${sec.channel}`] && (
+            {sec.channel && sec.id !== 'slack' && msg[`test_${sec.channel}`] && (
               <span className="text-muted">teste: {msg[`test_${sec.channel}`]}</span>
             )}
           </div>

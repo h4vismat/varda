@@ -133,7 +133,8 @@ def auth_me(request: Request):
             "dataset": (user or {}).get("dataset"),
             "slack": {
                 "configured": bool(settings.get("slack_client_id")),
-                "team": settings.get("slack_team_name") or None,
+                "team": ((appdb.list_slack_installations(conn) or [{}])[0].get("team_name")
+                         or settings.get("slack_team_name") or None),
             },
             "user": user and {
                 "name": user["name"], "email": user["email"],
@@ -712,8 +713,12 @@ def get_integrations(request: Request):
     try:
         settings = appdb.all_settings(conn)
         base = oauth.resolve_base_url(request, settings)
+        installs = appdb.list_slack_installations(conn)
+        for inst in installs:
+            inst.pop("bot_token", None)  # never expose tokens to the API
         return {
             "settings": integ.public_view(settings),
+            "slack_installations": installs,
             "runtime": {**socket_mode.status(), **scheduler.status()},
             "urls": {
                 "base": base,
@@ -743,13 +748,16 @@ def update_integrations(updates: dict[str, str]):
 
 class TestRequest(BaseModel):
     channel: str
+    team_id: str | None = None  # test a specific workspace install
+    target: str | None = None   # channel override
 
 
 @app.post("/api/settings/test")
 def test_integration(req: TestRequest):
     conn = appdb.ensure_app_db()
     try:
-        return notify.test_channel(conn, req.channel)
+        return notify.test_channel(
+            conn, req.channel, team_id=req.team_id, target=req.target)
     finally:
         conn.close()
 
@@ -776,7 +784,8 @@ def _settings_redirect(**params) -> RedirectResponse:
 def slack_oauth_start(request: Request, next: str | None = None):
     """Redirect to Slack's consent screen (the 'Add to Slack' button target).
     `next` is a local SPA path the callback redirects back to (settings by
-    default; onboarding passes /onboarding)."""
+    default; onboarding passes /onboarding). Any number of workspaces can
+    install — each lands as a row in slack_installations."""
     conn = appdb.ensure_app_db()
     try:
         settings = appdb.all_settings(conn)
@@ -788,10 +797,12 @@ def slack_oauth_start(request: Request, next: str | None = None):
             )
         base = oauth.resolve_base_url(request, settings)
         url, state = oauth.slack_authorize_url(settings["slack_client_id"], base)
-        appdb.set_setting(conn, "slack_oauth_state", state)
-        appdb.set_setting(conn, "slack_oauth_next",
-                          next if next and next.startswith("/") and not next.startswith("//")
-                          else "")
+        user = appdb.get_session_user(conn, auth.session_token(request))
+        appdb.create_oauth_state(conn, "slack", state=state, payload={
+            "next": (next if next and next.startswith("/")
+                     and not next.startswith("//") else ""),
+            "installer_user_id": (user or {}).get("user_id"),
+        })
         conn.commit()
         return RedirectResponse(url)
     finally:
@@ -804,30 +815,43 @@ def slack_oauth_callback(request: Request, code: str | None = None,
     conn = appdb.ensure_app_db()
     try:
         settings = appdb.all_settings(conn)
-        target = settings.get("slack_oauth_next") or "/settings"
+        saved = appdb.pop_oauth_state(conn, "slack", state or "") if state else None
+        payload = (saved or {}).get("payload") or {}
+        target = payload.get("next") or "/settings"
         if not target.startswith("/") or target.startswith("//"):
             target = "/settings"
         if error:
+            conn.commit()
             return _spa_redirect(target, error=f"slack: {error}")
-        expected = settings.get("slack_oauth_state", "")
-        if not code or not expected or state != expected:
+        if not code or saved is None:
+            conn.commit()
             return _spa_redirect(target, error="slack: estado inválido — tente de novo")
         base = oauth.resolve_base_url(request, settings)
         data = oauth.slack_exchange_code(settings, code, base)
         if not data.get("ok"):
+            conn.commit()
             return _spa_redirect(target, error=f"slack: {data.get('error', 'oauth_failed')}")
-        updates = {
-            "slack_oauth_state": "",
-            "slack_oauth_next": "",
-            "slack_enabled": "1",
-            "slack_bot_token": data.get("access_token", ""),
-            "slack_team_id": (data.get("team") or {}).get("id", ""),
-            "slack_team_name": (data.get("team") or {}).get("name", ""),
-        }
-        channel_id = (data.get("incoming_webhook") or {}).get("channel_id")
-        if channel_id:
-            updates["slack_channel"] = channel_id
-        integ.apply_updates(conn, updates)
+        team = data.get("team") or {}
+        webhook = data.get("incoming_webhook") or {}
+        if team.get("id"):
+            appdb.upsert_slack_installation(
+                conn, team["id"], team.get("name"),
+                bot_token=data.get("access_token", ""),
+                bot_user_id=data.get("bot_user_id"),
+                default_channel=webhook.get("channel_id"),
+                installer_user_id=payload.get("installer_user_id"))
+            appdb.set_setting(conn, "slack_enabled", "1")
+        else:
+            # no team id — keep the legacy single-workspace settings path
+            updates = {
+                "slack_enabled": "1",
+                "slack_bot_token": data.get("access_token", ""),
+                "slack_team_id": "",
+                "slack_team_name": "",
+            }
+            if webhook.get("channel_id"):
+                updates["slack_channel"] = webhook["channel_id"]
+            integ.apply_updates(conn, updates)
         conn.commit()
     finally:
         conn.close()
@@ -835,18 +859,25 @@ def slack_oauth_callback(request: Request, code: str | None = None,
     return _spa_redirect(target, installed="slack")
 
 
+class DisconnectRequest(BaseModel):
+    team_id: str | None = None  # uninstall one workspace; empty clears manual config
+
+
 @app.post("/api/settings/{channel}/disconnect")
-def disconnect_integration(channel: str):
-    """Clear the credentials that an install created (keeps app-level keys)."""
-    clears = {
-        "slack": {"slack_bot_token": "", "slack_team_id": "",
-                  "slack_team_name": "", "slack_enabled": "0"},
-    }.get(channel)
-    if clears is None:
+def disconnect_integration(channel: str, req: DisconnectRequest | None = None):
+    """Remove a workspace install (by team_id), or clear the manual Slack
+    credentials when no team_id is given. App-level keys are kept."""
+    if channel != "slack":
         raise HTTPException(400, "channel must be slack")
     conn = appdb.ensure_app_db()
     try:
-        integ.apply_updates(conn, clears)
+        if req and req.team_id:
+            appdb.delete_slack_installation(conn, req.team_id)
+        else:
+            integ.apply_updates(conn, {
+                "slack_bot_token": "", "slack_team_id": "",
+                "slack_team_name": "", "slack_enabled": "0",
+            })
         conn.commit()
     finally:
         conn.close()
@@ -856,7 +887,7 @@ def disconnect_integration(channel: str):
 
 # --- inbound hooks (slack) + local simulator ---
 
-def _handle_slack_event(event: dict):
+def _handle_slack_event(event: dict, team_id: str | None = None):
     """Process a Slack app_mention in the background and post the ack."""
     conn = appdb.ensure_app_db()
     settings = appdb.all_settings(conn)
@@ -867,15 +898,16 @@ def _handle_slack_event(event: dict):
             requester={
                 "user": event.get("user"),
                 "channel": event.get("channel"),
-                "deliver_to": {"kind": "slack", "channel": event.get("channel")},
+                "deliver_to": {"kind": "slack", "channel": event.get("channel"),
+                               "team_id": team_id},
             },
         )
         notify.slack_post_message(settings, result["reply"],
-                                  channel=event.get("channel"))
+                                  channel=event.get("channel"), team_id=team_id)
     except Exception as e:  # noqa: BLE001 - ack the failure instead of hanging
         notify.slack_post_message(
             settings, f"⚠️ Varda falhou ao iniciar a investigação: {e}",
-            channel=event.get("channel"))
+            channel=event.get("channel"), team_id=team_id)
 
 
 @app.post("/api/hooks/slack")
@@ -911,7 +943,9 @@ async def slack_hook(request: Request):
     is_dm = (event.get("type") == "message" and event.get("channel_type") == "im"
              and not event.get("bot_id"))
     if payload.get("type") == "event_callback" and (is_mention or is_dm):
-        threading.Thread(target=_handle_slack_event, args=(event,), daemon=True).start()
+        threading.Thread(
+            target=_handle_slack_event,
+            args=(event, payload.get("team_id")), daemon=True).start()
     return {"ok": True}
 
 

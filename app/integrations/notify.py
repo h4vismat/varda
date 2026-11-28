@@ -45,10 +45,24 @@ def verify_slack_signature(secret: str, timestamp: str, body: bytes, signature: 
     return hmac.compare_digest(f"v0={digest}", signature)
 
 
+def _slack_install(team_id: str | None) -> dict | None:
+    """Per-workspace install row (created by the "Add to Slack" OAuth flow)."""
+    if not team_id:
+        return None
+    conn = appdb.ensure_app_db()
+    try:
+        return appdb.get_slack_installation(conn, team_id)
+    finally:
+        conn.close()
+
+
 def slack_post_message(settings: dict[str, str], text: str,
-                       channel: str | None = None) -> dict:
-    token = settings.get("slack_bot_token", "")
-    channel = channel or settings.get("slack_channel", "")
+                       channel: str | None = None,
+                       team_id: str | None = None) -> dict:
+    install = _slack_install(team_id)
+    token = (install or {}).get("bot_token") or settings.get("slack_bot_token", "")
+    channel = (channel or (install or {}).get("default_channel")
+               or settings.get("slack_channel", ""))
     if not token:
         return {"ok": False, "error": "slack_bot_token não configurado"}
     if not channel:
@@ -68,9 +82,11 @@ def slack_post_message(settings: dict[str, str], text: str,
         return {"ok": False, "error": str(e)}
 
 
-def slack_user_email(settings: dict[str, str], user_id: str) -> str | None:
+def slack_user_email(settings: dict[str, str], user_id: str,
+                     team_id: str | None = None) -> str | None:
     """Best-effort lookup of a Slack user's e-mail (needs users:read.email)."""
-    token = settings.get("slack_bot_token", "")
+    install = _slack_install(team_id)
+    token = (install or {}).get("bot_token") or settings.get("slack_bot_token", "")
     if not token or not user_id:
         return None
     try:
@@ -138,7 +154,8 @@ def resend_send(settings: dict[str, str], subject: str, body_md: str,
 # --- dispatch ---
 
 def deliver_report(conn, report: dict, channel: str,
-                   target: str | None = None) -> dict:
+                   target: str | None = None,
+                   team_id: str | None = None) -> dict:
     """Send a report through one channel and log the outcome."""
     settings = _cfg(conn)
     inv = appdb.get_investigation(conn, report["investigation_id"])
@@ -146,8 +163,12 @@ def deliver_report(conn, report: dict, channel: str,
     body = report["body_md"]
 
     if channel == "slack":
+        deliver_to = (((inv or {}).get("requester") or {}).get("deliver_to") or {})
+        team_id = team_id or deliver_to.get("team_id")
         text = f"*Relatório — {title}*\n{_truncate_md(body, CHAT_LIMIT)}"
-        result = slack_post_message(settings, text, channel=target)
+        result = slack_post_message(
+            settings, text, channel=target or deliver_to.get("channel"),
+            team_id=team_id)
     elif channel == "resend":
         result = resend_send(settings, f"[Varda] {title}", body, to=target)
     elif channel == "simulated":
@@ -171,11 +192,14 @@ def deliver_report(conn, report: dict, channel: str,
     return {"status": status, **result}
 
 
-def test_channel(conn, channel: str) -> dict:
+def test_channel(conn, channel: str, team_id: str | None = None,
+                 target: str | None = None) -> dict:
     """Send a canned test message through a real channel (simulated always ok)."""
     settings = _cfg(conn)
     if channel == "slack":
-        result = slack_post_message(settings, "✅ Varda: integração Slack funcionando.")
+        result = slack_post_message(
+            settings, "✅ Varda: integração Slack funcionando.",
+            channel=target, team_id=team_id)
     elif channel == "resend":
         result = resend_send(settings, "[Varda] teste de integração",
                              "Este é um e-mail de teste do Varda.")
