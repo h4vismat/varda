@@ -13,16 +13,19 @@ SETTING_KEYS: dict[str, bool] = {
     "slack_app_token": True,       # xapp-… (socket mode)
     "slack_signing_secret": True,  # HTTP events endpoint verification
     "slack_channel": False,        # default channel for reports, e.g. #aml
-    # teams
-    "teams_enabled": False,
-    "teams_incoming_webhook": True,  # channel webhook URL used to post reports
-    "teams_outgoing_secret": True,   # HMAC shared secret for outgoing webhooks
+    "slack_client_id": False,      # app-level, for the "Add to Slack" OAuth flow
+    "slack_client_secret": True,   # app-level, exchanges the OAuth code
+    "slack_team_id": False,        # set by the OAuth callback
+    "slack_team_name": False,      # set by the OAuth callback
+    "slack_oauth_state": True,     # transient CSRF nonce for the OAuth flow
     # resend (email API)
     "resend_api_key": True,        # re_…
     "resend_from": False,          # e.g. "Varda <onboarding@resend.dev>"
     "resend_to": False,            # default recipient for reports
     # behaviour
     "auto_deliver": False,         # '1' -> auto-send report to requester channel
+    # deployment
+    "base_url": False,             # public API base, e.g. https://varda-aml.fly.dev
 }
 
 SECRET_KEYS = {k for k, secret in SETTING_KEYS.items() if secret}
@@ -76,6 +79,12 @@ ENV_KEYS = {
     "RESEND_API_KEY": "resend_api_key",
     "RESEND_FROM": "resend_from",
     "RESEND_TO": "resend_to",
+    "SLACK_CLIENT_ID": "slack_client_id",
+    "SLACK_CLIENT_SECRET": "slack_client_secret",
+    "SLACK_APP_TOKEN": "slack_app_token",
+    "SLACK_SIGNING_SECRET": "slack_signing_secret",
+    "SLACK_BOT_TOKEN": "slack_bot_token",
+    "BASE_URL": "base_url",
 }
 
 

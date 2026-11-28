@@ -232,6 +232,7 @@ export interface SettingView {
 export interface IntegrationSettings {
   settings: Record<string, SettingView>
   runtime: { socket_mode_running: boolean; scheduler_running?: boolean }
+  urls?: { base: string; slack_hook: string; slack_manifest: string }
 }
 
 export interface Schedule {
@@ -424,6 +425,12 @@ export const testIntegration = (channel: Channel) =>
   post<{ status: string; error?: string } & Record<string, unknown>>('/api/settings/test', {
     channel,
   })
+
+// "Add to Slack" — plain link to the OAuth start (full-page redirect is intended)
+export const SLACK_INSTALL_URL = '/api/oauth/slack/start'
+
+export const disconnectIntegration = (channel: 'slack') =>
+  post<{ ok: boolean }>(`/api/settings/${channel}/disconnect`, {})
 
 export const simulateMention = (text: string, channel = 'slack', user?: string) =>
   post<{ reply: string; investigation_id: string }>('/api/simulate/mention', {
