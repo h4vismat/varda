@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
+  disconnectIntegration,
   getDeliveries,
   getIntegrationSettings,
   simulateMention,
   testIntegration,
   updateIntegrationSettings,
+  SLACK_INSTALL_URL,
   type Channel,
   type Delivery,
   type IntegrationSettings,
@@ -32,21 +34,12 @@ const SECTIONS: { id: string; title: string; channel?: Channel; desc: string; fi
     desc: 'Menções a @Varda chegam via Socket Mode (funciona em localhost, sem URL pública) ou pelo endpoint HTTP /api/hooks/slack. Relatórios voltam via chat.postMessage.',
     fields: [
       { key: 'slack_enabled', label: 'Ativado' },
+      { key: 'slack_client_id', label: 'Client ID', placeholder: 'do app em api.slack.com' },
+      { key: 'slack_client_secret', label: 'Client secret', secret: true },
       { key: 'slack_bot_token', label: 'Bot token (xoxb-…)', secret: true },
       { key: 'slack_app_token', label: 'App token (xapp-…, socket mode)', secret: true },
       { key: 'slack_signing_secret', label: 'Signing secret (endpoint HTTP)', secret: true },
-      { key: 'slack_channel', label: 'Canal padrão p/ relatórios', placeholder: '#aml' },
-    ],
-  },
-  {
-    id: 'teams',
-    title: 'Microsoft Teams',
-    channel: 'teams',
-    desc: 'Configure um outgoing webhook apontando para /api/hooks/teams para menções; relatórios são postados via incoming webhook do canal.',
-    fields: [
-      { key: 'teams_enabled', label: 'Ativado' },
-      { key: 'teams_incoming_webhook', label: 'Incoming webhook URL', secret: true },
-      { key: 'teams_outgoing_secret', label: 'Segredo do outgoing webhook (HMAC)', secret: true },
+      { key: 'slack_channel', label: 'Canal padrão p/ relatórios', placeholder: '#aml ou C0123…' },
     ],
   },
   {
@@ -68,7 +61,13 @@ const SECTIONS: { id: string; title: string; channel?: Channel; desc: string; fi
       {
         key: 'auto_deliver',
         label: 'Entregar relatório automaticamente na origem',
-        hint: 'Ao terminar uma investigação vinda do Slack/Teams, posta o relatório de volta no canal.',
+        hint: 'Ao terminar uma investigação vinda do Slack, posta o relatório de volta no canal.',
+      },
+      {
+        key: 'base_url',
+        label: 'URL pública da API',
+        placeholder: 'https://varda-aml.fly.dev',
+        hint: 'Usada nos redirects OAuth e nos endpoints de webhook.',
       },
     ],
   },
@@ -86,6 +85,8 @@ export default function Settings() {
   const [simChannel, setSimChannel] = useState('slack')
   const [simResult, setSimResult] = useState<{ reply: string; investigation_id: string } | null>(null)
   const [simBusy, setSimBusy] = useState(false)
+  const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
+  const [searchParams, setSearchParams] = useSearchParams()
 
   const load = () =>
     Promise.all([getIntegrationSettings(), getDeliveries()])
@@ -97,8 +98,26 @@ export default function Settings() {
 
   useEffect(() => {
     load()
+    const installed = searchParams.get('installed')
+    const installError = searchParams.get('error')
+    if (installed === 'slack') {
+      setBanner({ kind: 'ok', text: 'Slack conectado — @Varda já responde no workspace.' })
+    } else if (installError) {
+      setBanner({ kind: 'err', text: `Instalação falhou — ${installError}` })
+    }
+    if (installed || installError) setSearchParams({}, { replace: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  const disconnect = async (channel: 'slack') => {
+    try {
+      await disconnectIntegration(channel)
+      setCfg(await getIntegrationSettings())
+      setMsg((m) => ({ ...m, [`test_${channel}`]: 'desconectado' }))
+    } catch (e) {
+      setMsg((m) => ({ ...m, [`test_${channel}`]: `falhou: ${e}` }))
+    }
+  }
 
   if (error) return <ErrorState error={error} retry={() => { setError(''); load() }} />
   if (!cfg) return <Skeleton rows={4} />
@@ -174,9 +193,19 @@ export default function Settings() {
       <header>
         <h1 className="font-serif text-2xl font-light text-ink">Configurações</h1>
         <p className="text-sm text-muted mt-1">
-          Integrações do agente Varda — menções entram por Slack/Teams, relatórios saem por Slack, Teams ou Resend.
+          Integrações do agente Varda — menções entram por Slack, relatórios saem por Slack ou Resend.
         </p>
       </header>
+
+      {banner && (
+        <div
+          className={`text-sm rounded-lg border px-4 py-2.5 ${
+            banner.kind === 'ok' ? 'border-ink/20 bg-white text-ink' : 'border-red-300 bg-red-50 text-red-700'
+          }`}
+        >
+          {banner.text}
+        </div>
+      )}
 
       {SECTIONS.map((sec) => (
         <section key={sec.id} className="bg-white border border-edge rounded-xl p-5 space-y-3">
@@ -188,6 +217,30 @@ export default function Settings() {
                   ● socket mode {cfg.runtime.socket_mode_running ? 'ativo' : 'inativo'}
                 </span>
               )}
+              {sec.id === 'slack' &&
+                (cfg.settings.slack_team_name?.set ? (
+                  <>
+                    <span className="text-[11px] text-muted">
+                      conectado a <span className="text-ink">{cfg.settings.slack_team_name.value}</span>
+                    </span>
+                    <button
+                      onClick={() => disconnect('slack')}
+                      className="text-xs border border-edge rounded-lg px-3 py-1.5 text-muted hover:border-red-300 hover:text-red-600"
+                    >
+                      Desconectar
+                    </button>
+                  </>
+                ) : (
+                  <a href={SLACK_INSTALL_URL}>
+                    <img
+                      alt="Add to Slack"
+                      height="32"
+                      width="111"
+                      src="https://platform.slack-edge.com/img/add_to_slack.png"
+                      srcSet="https://platform.slack-edge.com/img/add_to_slack.png 1x, https://platform.slack-edge.com/img/add_to_slack@2x.png 2x"
+                    />
+                  </a>
+                ))}
               {sec.channel && (
                 <button
                   onClick={() => test(sec.channel!)}
@@ -208,7 +261,17 @@ export default function Settings() {
           <p className="text-xs text-muted">{sec.desc}</p>
           {sec.id === 'slack' && (
             <p className="text-[11px] font-mono text-muted">
-              endpoint HTTP: POST /api/hooks/slack · outgoing Teams: POST /api/hooks/teams
+              endpoint HTTP: POST {cfg.urls?.slack_hook ?? '/api/hooks/slack'}
+            </p>
+          )}
+          {sec.id === 'slack' && !cfg.settings.slack_client_id?.set && !cfg.settings.slack_team_name?.set && (
+            <p className="text-[11px] text-muted">
+              O botão "Add to Slack" precisa de um app Slack: baixe o{' '}
+              <a className="text-blue hover:underline" href="/api/slack/manifest.json" download="varda-slack-manifest.json">
+                manifest pronto
+              </a>
+              , crie o app em api.slack.com → "From a manifest" e informe o Client ID/secret abaixo (ou via
+              SLACK_CLIENT_ID/SLACK_CLIENT_SECRET no .env).
             </p>
           )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -271,7 +334,6 @@ export default function Settings() {
         <div className="flex flex-wrap gap-2 items-center">
           <select className={`${input} w-32`} value={simChannel} onChange={(e) => setSimChannel(e.target.value)}>
             <option value="slack">Slack</option>
-            <option value="teams">Teams</option>
             <option value="simulated">Simulado</option>
           </select>
           <input

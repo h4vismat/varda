@@ -236,7 +236,7 @@ export default function Investigations() {
         {invs.length === 0 && (
           <div className="p-8 text-center text-sm text-muted flex flex-col items-center gap-2">
             <Mascot size={56} />
-            Nenhuma investigação ainda — inicie uma acima ou mencione @Varda no Slack/Teams.{' '}
+            Nenhuma investigação ainda — inicie uma acima ou mencione @Varda no Slack.{' '}
             <Link to="/settings" className="text-blue hover:underline">
               Configurar integrações
             </Link>

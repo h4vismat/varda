@@ -10,6 +10,7 @@ import os
 import queue
 import sys
 import threading
+import urllib.parse
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -18,7 +19,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -26,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import appdb
 import datasets
 import db
-from integrations import mentions, notify, scheduler, socket_mode
+from integrations import mentions, notify, oauth, scheduler, socket_mode
 from integrations import settings as integ
 from llm.agent import run as run_agent
 from llm import investigate
@@ -448,7 +449,7 @@ def get_report(report_id: str):
 
 
 class DeliverRequest(BaseModel):
-    channel: str  # slack | teams | resend | simulated
+    channel: str  # slack | resend | simulated
     target: str | None = None
 
 
@@ -479,12 +480,19 @@ def deliveries(limit: int = 50):
 # --- integration settings ---
 
 @app.get("/api/settings/integrations")
-def get_integrations():
+def get_integrations(request: Request):
     conn = appdb.ensure_app_db()
     try:
+        settings = appdb.all_settings(conn)
+        base = oauth.resolve_base_url(request, settings)
         return {
-            "settings": integ.public_view(appdb.all_settings(conn)),
+            "settings": integ.public_view(settings),
             "runtime": {**socket_mode.status(), **scheduler.status()},
+            "urls": {
+                "base": base,
+                "slack_hook": f"{base}/api/hooks/slack",
+                "slack_manifest": f"{base}/api/slack/manifest.json",
+            },
         }
     finally:
         conn.close()
@@ -519,7 +527,101 @@ def test_integration(req: TestRequest):
         conn.close()
 
 
-# --- inbound hooks (slack / teams) + local simulator ---
+# --- "Add to Slack" OAuth (app created from GET /api/slack/manifest.json) ---
+
+@app.get("/api/slack/manifest.json")
+def slack_manifest(request: Request):
+    """Ready-made Slack app manifest — paste it at api.slack.com ->
+    'Create New App -> From a manifest' to get client_id/secret."""
+    conn = appdb.ensure_app_db()
+    try:
+        base = oauth.resolve_base_url(request, appdb.all_settings(conn))
+        return oauth.slack_manifest(base)
+    finally:
+        conn.close()
+
+
+def _settings_redirect(**params) -> RedirectResponse:
+    # The SPA serves /settings itself; in dev (no dist build) send the user
+    # back to the vite server instead of a 404 on the API port.
+    base = "" if DIST.exists() else "http://localhost:5173"
+    return RedirectResponse(f"{base}/settings?{urllib.parse.urlencode(params)}")
+
+
+@app.get("/api/oauth/slack/start")
+def slack_oauth_start(request: Request):
+    """Redirect to Slack's consent screen (the 'Add to Slack' button target)."""
+    conn = appdb.ensure_app_db()
+    try:
+        settings = appdb.all_settings(conn)
+        if not settings.get("slack_client_id"):
+            raise HTTPException(
+                400,
+                "slack_client_id não configurado — crie o app em api.slack.com "
+                "a partir de /api/slack/manifest.json e informe client_id/secret",
+            )
+        base = oauth.resolve_base_url(request, settings)
+        url, state = oauth.slack_authorize_url(settings["slack_client_id"], base)
+        appdb.set_setting(conn, "slack_oauth_state", state)
+        conn.commit()
+        return RedirectResponse(url)
+    finally:
+        conn.close()
+
+
+@app.get("/api/oauth/slack/callback")
+def slack_oauth_callback(request: Request, code: str | None = None,
+                       state: str = "", error: str | None = None):
+    conn = appdb.ensure_app_db()
+    try:
+        settings = appdb.all_settings(conn)
+        if error:
+            return _settings_redirect(error=f"slack: {error}")
+        expected = settings.get("slack_oauth_state", "")
+        if not code or not expected or state != expected:
+            return _settings_redirect(error="slack: estado inválido — tente de novo")
+        base = oauth.resolve_base_url(request, settings)
+        data = oauth.slack_exchange_code(settings, code, base)
+        if not data.get("ok"):
+            return _settings_redirect(error=f"slack: {data.get('error', 'oauth_failed')}")
+        updates = {
+            "slack_oauth_state": "",
+            "slack_enabled": "1",
+            "slack_bot_token": data.get("access_token", ""),
+            "slack_team_id": (data.get("team") or {}).get("id", ""),
+            "slack_team_name": (data.get("team") or {}).get("name", ""),
+        }
+        channel_id = (data.get("incoming_webhook") or {}).get("channel_id")
+        if channel_id:
+            updates["slack_channel"] = channel_id
+        integ.apply_updates(conn, updates)
+        conn.commit()
+    finally:
+        conn.close()
+    socket_mode.ensure_running()  # pick up the fresh bot/app tokens
+    return _settings_redirect(installed="slack")
+
+
+@app.post("/api/settings/{channel}/disconnect")
+def disconnect_integration(channel: str):
+    """Clear the credentials that an install created (keeps app-level keys)."""
+    clears = {
+        "slack": {"slack_bot_token": "", "slack_team_id": "",
+                  "slack_team_name": "", "slack_enabled": "0"},
+    }.get(channel)
+    if clears is None:
+        raise HTTPException(400, "channel must be slack")
+    conn = appdb.ensure_app_db()
+    try:
+        integ.apply_updates(conn, clears)
+        conn.commit()
+    finally:
+        conn.close()
+    socket_mode.ensure_running()
+    return {"ok": True}
+
+
+# --- inbound hooks (slack) + local simulator ---
 
 def _handle_slack_event(event: dict):
     """Process a Slack app_mention in the background and post the ack."""
@@ -580,48 +682,17 @@ async def slack_hook(request: Request):
     return {"ok": True}
 
 
-@app.post("/api/hooks/teams")
-async def teams_hook(request: Request):
-    """Teams outgoing webhook: posts the mention body, expects a message reply.
-    Reports are delivered later via the configured incoming webhook."""
-    body = await request.body()
-    conn = appdb.ensure_app_db()
-    settings = appdb.all_settings(conn)
-    conn.close()
-    secret = settings.get("teams_outgoing_secret", "")
-    if secret:
-        auth = request.headers.get("authorization", "")
-        if not notify.verify_teams_hmac(secret, body, auth):
-            raise HTTPException(401, "invalid teams hmac")
-
-    try:
-        payload = json.loads(body)
-    except json.JSONDecodeError:
-        raise HTTPException(400, "invalid JSON")
-
-    text = payload.get("text") or ""
-    result = mentions.handle_mention(
-        "teams", text,
-        requester={
-            "user": (payload.get("from") or {}).get("name"),
-            "channel": (payload.get("channelData") or {}).get("channel", {}).get("id"),
-            "deliver_to": {"kind": "teams", "webhook": None},  # falls back to teams_incoming_webhook
-        },
-    )
-    return {"type": "message", "text": result["reply"]}
-
-
 class SimulateRequest(BaseModel):
     text: str
-    channel: str = "slack"  # slack | teams | simulated
+    channel: str = "slack"  # slack | simulated
     user: str | None = None
 
 
 @app.post("/api/simulate/mention", status_code=201)
 def simulate_mention(req: SimulateRequest):
     """Local simulation of an inbound @Varda mention — runs the exact same
-    pipeline as a real Slack/Teams mention without any credentials."""
-    source = req.channel if req.channel in ("slack", "teams") else "simulated"
+    pipeline as a real Slack mention without any credentials."""
+    source = req.channel if req.channel == "slack" else "simulated"
     result = mentions.handle_mention(
         source, f"@Varda {req.text}",
         requester={"user": req.user or "console-sim",
