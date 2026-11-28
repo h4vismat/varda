@@ -261,8 +261,11 @@ export default function Settings() {
             <h2 className="font-serif text-lg font-light text-ink">{sec.title}</h2>
             <div className="flex items-center gap-3">
               {sec.id === 'slack' && (
-                <span className={`text-[10px] font-mono ${cfg.runtime.socket_mode_running ? 'text-ink' : 'text-muted'}`}>
-                  ● socket mode {cfg.runtime.socket_mode_running ? 'ativo' : 'inativo'}
+                <span
+                  title={cfg.runtime.socket_mode_error ?? ''}
+                  className={`text-[10px] font-mono ${cfg.runtime.socket_mode_error ? 'text-red' : cfg.runtime.socket_mode_running ? 'text-ink' : 'text-muted'}`}
+                >
+                  ● socket mode {cfg.runtime.socket_mode_error ? `erro — ${cfg.runtime.socket_mode_error}` : cfg.runtime.socket_mode_running ? 'ativo' : 'inativo'}
                 </span>
               )}
               {sec.id === 'slack' && cfg.settings.slack_client_id?.set && (

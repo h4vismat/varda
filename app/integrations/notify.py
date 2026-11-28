@@ -104,7 +104,9 @@ def slack_user_email(settings: dict[str, str], user_id: str,
     return None
 
 
-def slack_open_socket_url(app_token: str) -> str | None:
+def slack_open_socket_url(app_token: str) -> tuple[str | None, str | None]:
+    """(url, None) on success; (None, error) on failure — the caller logs the
+    error instead of silently retrying on a dead token."""
     try:
         resp = requests.post(
             f"{SLACK_API}/apps.connections.open",
@@ -112,9 +114,11 @@ def slack_open_socket_url(app_token: str) -> str | None:
             timeout=15,
         )
         data = resp.json()
-        return data.get("url") if data.get("ok") else None
-    except Exception:
-        return None
+        if data.get("ok"):
+            return data.get("url"), None
+        return None, data.get("error") or f"HTTP {resp.status_code}"
+    except Exception as e:  # noqa: BLE001 - surfaced via socket_mode status
+        return None, str(e)
 
 
 # --- resend (email api) ---
