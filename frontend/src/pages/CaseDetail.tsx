@@ -62,14 +62,18 @@ export default function CaseDetail() {
       degree[m.destination_account_id] = (degree[m.destination_account_id] ?? 0) + 1
     }
     const hub = Object.entries(degree).sort((a, b) => b[1] - a[1])[0]?.[0]
+    const partyOf: Record<string, string> = {}
+    for (const a of detail.accounts) partyOf[a.account_id] = a.party_id
     const nodes = Object.keys(degree).map((a) => ({
       id: a,
+      party: partyOf[a] ?? '',
       hub: a === hub || a === detail.alert.primary_account_id,
     }))
     const links = detail.movements.map((m) => ({
       source: m.source_account_id,
       target: m.destination_account_id,
-      label: brl(m.amount_minor),
+      amt: brl(m.amount_minor),
+      label: `${m.movement_id} — ${brl(m.amount_minor)}`,
     }))
     return { nodes, links }
   }, [detail])
@@ -187,17 +191,40 @@ export default function CaseDetail() {
             height={graphSize.h}
             graphData={graphData}
             backgroundColor="#0e141c"
-            nodeColor={(n: any) => (n.hub ? '#e5484d' : '#4cc9c0')}
             nodeVal={(n: any) => (n.hub ? 8 : 3)}
-            nodeLabel={(n: any) => n.id}
+            nodeLabel={(n: any) => `${n.id}\n${n.party}`}
+            nodeCanvasObject={(node: any, ctx, scale) => {
+              const r = node.hub ? 6 : 3.5
+              ctx.beginPath()
+              ctx.arc(node.x, node.y, r, 0, 2 * Math.PI)
+              ctx.fillStyle = node.hub ? '#e5484d' : '#4cc9c0'
+              ctx.fill()
+              const fs = Math.max(3, 8 / scale)
+              ctx.font = `${fs}px Sans-Serif`
+              ctx.textAlign = 'center'
+              ctx.fillStyle = '#cbd5e1'
+              ctx.fillText(shortId(node.id, 10), node.x, node.y + r + fs + 1)
+              ctx.fillStyle = '#8ea3b8'
+              ctx.fillText(shortId(node.party, 10), node.x, node.y + r + 2 * fs + 2)
+            }}
             linkLabel={(l: any) => l.label}
+            linkCanvasObject={(link: any, ctx, scale) => {
+              const s = link.source, t = link.target
+              if (typeof s !== 'object' || typeof t !== 'object') return
+              const fs = Math.max(3, 7 / scale)
+              ctx.font = `${fs}px Sans-Serif`
+              ctx.fillStyle = '#8ea3b8'
+              ctx.textAlign = 'center'
+              ctx.fillText(link.amt, (s.x + t.x) / 2, (s.y + t.y) / 2)
+            }}
+            linkCanvasObjectMode={() => 'after'}
             linkDirectionalArrowLength={5}
             linkDirectionalArrowRelPos={1}
             linkColor={() => '#2a3a4f'}
             linkWidth={1.2}
           />
           <div className="px-4 py-2 text-[11px] text-slate-500 border-t border-edge">
-            Red node = suspected hub · hover for ids/amounts
+            Red node = suspected hub · nodes show account + party · arrows show amounts · hover for details
           </div>
         </div>
       )}
