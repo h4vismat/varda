@@ -121,6 +121,13 @@ both lazy-imported). `POST /api/datasets/import-sql` accepts
 return the contract columns (rename with `AS`). The movements query is the
 only required one — the same derivation rules apply.
 
+A single query can carry the whole contract: enrichment columns on the
+movements result are folded into real accounts/parties instead of
+synthesized ones — `source_party_id` / `destination_party_id`,
+`source_account_type` / `destination_account_type`, and
+`source_party_tax_number_type`, `source_party_tax_number` (plus
+`destination_*`). Works for movements.csv too.
+
 Queries and the DSN are stored with the dataset (the DSN is masked in API
 responses), so `POST /api/datasets/<name>/refresh` re-runs them and rebuilds
 in place — new source rows become new accounts/movements/alerts without

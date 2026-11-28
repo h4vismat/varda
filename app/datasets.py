@@ -13,10 +13,19 @@ Contract (canonical column sets; extra columns are ignored):
   parties.csv    (optional)
     party_id, tax_number_type, tax_number
 
+Single-source variant: a movements file/query may also carry enrichment
+columns, so ONE query can fulfill the whole contract —
+  source_party_id, destination_party_id,
+  source_account_type, destination_account_type,
+  source_party_tax_number_type, source_party_tax_number,
+  destination_party_tax_number_type, destination_party_tax_number
+
 Derivation rules: movement endpoints absent from accounts.csv get a
-synthesized account (one derived party per account); party_ids referenced
-by accounts but absent from parties.csv get an empty-tax-number party. So
-a bare movements.csv is a complete, valid dataset.
+synthesized account (enrichment party_id/account_type when present, else
+one derived party per account); party_ids referenced by accounts or
+enrichment but absent from parties.csv get a party row (enriched tax data
+when present, else empty). So a bare movements.csv is a complete, valid
+dataset — and an enriched one is a faithful one.
 
 Usage: python -m app.datasets  (prints the contract)
 """
@@ -53,6 +62,16 @@ REQUIRED = {
 }
 ID_COL = {"movements": "movement_id", "accounts": "account_id", "parties": "party_id"}
 ISO_HINT = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]")
+
+# Optional enrichment columns on a movements row — a single denormalized
+# query/CSV can carry the whole contract. Each side may declare the account's
+# owner (party_id), account_type, and the party's tax data.
+ENRICH_SIDES = ("source", "destination")
+
+
+def _enrich_cols(side: str) -> tuple[str, str, str, str]:
+    return (f"{side}_party_id", f"{side}_account_type",
+            f"{side}_party_tax_number_type", f"{side}_party_tax_number")
 
 
 def slugify(name: str) -> str:
@@ -128,34 +147,76 @@ def _validate_id_table(table: str, rows: list[dict],
     return out
 
 
-def _derive(movements: list[dict], accounts: list[dict],
-            parties: list[dict]) -> tuple[list[dict], list[dict]]:
-    """Fill in accounts/parties so a movements-only upload is a valid graph:
-    one derived party per derived account; stub parties for referenced
-    party_ids not declared in parties.csv."""
+def _extract_enrichment(rows: list[dict]) -> tuple[dict, dict]:
+    """Pull optional per-side enrichment out of raw movement rows (before the
+    contract columns are isolated). First non-empty value wins per field.
+
+    Returns (acc_enrich, party_enrich):
+      acc_enrich[account_id]   -> {"party_id", "account_type"}
+      party_enrich[party_id]   -> {"tax_number_type", "tax_number"}
+    """
+    acc: dict[str, dict] = {}
+    party: dict[str, dict] = {}
+    for r in rows:
+        for side in ENRICH_SIDES:
+            aid = (r.get(f"{side}_account_id") or "").strip()
+            pid_c, atype_c, ptt_c, ptn_c = _enrich_cols(side)
+            pid = (r.get(pid_c) or "").strip()
+            if aid:
+                e = acc.setdefault(aid, {"party_id": "", "account_type": ""})
+                if pid and not e["party_id"]:
+                    e["party_id"] = pid
+                at = (r.get(atype_c) or "").strip()
+                if at and not e["account_type"]:
+                    e["account_type"] = at
+            if pid:
+                pe = party.setdefault(pid, {"tax_number_type": "", "tax_number": ""})
+                tt = (r.get(ptt_c) or "").strip()
+                tn = (r.get(ptn_c) or "").strip()
+                if tt and not pe["tax_number_type"]:
+                    pe["tax_number_type"] = tt
+                if tn and not pe["tax_number"]:
+                    pe["tax_number"] = tn
+    return acc, party
+
+
+def _derive(movements: list[dict], accounts: list[dict], parties: list[dict],
+            acc_enrich: dict | None = None,
+            party_enrich: dict | None = None) -> tuple[list[dict], list[dict]]:
+    """Fill in accounts/parties so a movements-only upload is a valid graph.
+    Enrichment columns (single-query contract) provide real party_id,
+    account_type and tax data for derived rows; provided accounts/parties
+    always take precedence."""
+    acc_enrich = acc_enrich or {}
+    party_enrich = party_enrich or {}
     have_acc = {a["account_id"] for a in accounts}
     have_party = {p["party_id"] for p in parties}
     out_acc, out_party = list(accounts), list(parties)
 
-    def ensure_party(pid: str, tax_type="", tax_number="") -> None:
+    def ensure_party(pid: str) -> None:
         if pid not in have_party:
             have_party.add(pid)
-            out_party.append({"party_id": pid, "tax_number_type": tax_type,
-                              "tax_number": tax_number})
+            pe = party_enrich.get(pid, {})
+            out_party.append({"party_id": pid,
+                              "tax_number_type": pe.get("tax_number_type", ""),
+                              "tax_number": pe.get("tax_number", "")})
 
     for a in accounts:
         if not a["party_id"]:
-            a["party_id"] = f"p_{hashlib.sha1(a['account_id'].encode()).hexdigest()[:16]}"
+            a["party_id"] = acc_enrich.get(a["account_id"], {}).get("party_id") \
+                or f"p_{hashlib.sha1(a['account_id'].encode()).hexdigest()[:16]}"
         ensure_party(a["party_id"])
 
     for m in movements:
         for acc_id in (m["source_account_id"], m["destination_account_id"]):
             if acc_id and acc_id not in have_acc:
                 have_acc.add(acc_id)
-                pid = f"p_{hashlib.sha1(acc_id.encode()).hexdigest()[:16]}"
+                e = acc_enrich.get(acc_id, {})
+                pid = e.get("party_id") \
+                    or f"p_{hashlib.sha1(acc_id.encode()).hexdigest()[:16]}"
                 ensure_party(pid)
                 out_acc.append({"account_id": acc_id, "party_id": pid,
-                                "account_type": "unknown"})
+                                "account_type": e.get("account_type") or "unknown"})
     return out_acc, out_party
 
 
@@ -251,12 +312,15 @@ def import_dataset(name: str, files: dict[str, bytes | None]) -> dict:
     movements, accounts, parties = _validate_all(raw, errors)
     if errors:
         raise ValueError(errors)
-    accounts, parties = _derive(movements, accounts, parties)
+    acc_en, party_en = _extract_enrichment(raw["movements"])
+    accounts, parties = _derive(movements, accounts, parties, acc_en, party_en)
 
     source = {"kind": "csv", "name": name,
               "files": {t: bool(files.get(t)) for t in REQUIRED},
               "derived_accounts": sum(1 for a in accounts
-                                      if a["account_type"] == "unknown")}
+                                      if a["account_type"] == "unknown"),
+              "enriched_accounts": sum(1 for a in accounts
+                                       if a["account_type"] not in ("", "unknown"))}
     conn = appdb.ensure_app_db()
     try:
         return _materialize(conn, slug, movements, accounts, parties, source)
@@ -376,11 +440,14 @@ def _ingest_sql(name: str, dsn: str, queries: dict[str, str | None],
     movements, accounts, parties = _validate_all(raw, errors)
     if errors:
         raise ValueError(errors)
-    accounts, parties = _derive(movements, accounts, parties)
+    acc_en, party_en = _extract_enrichment(raw["movements"])
+    accounts, parties = _derive(movements, accounts, parties, acc_en, party_en)
 
     source = {"kind": "sql", "name": name, "dsn": dsn, "queries": queries,
               "derived_accounts": sum(1 for a in accounts
-                                      if a["account_type"] == "unknown")}
+                                      if a["account_type"] == "unknown"),
+              "enriched_accounts": sum(1 for a in accounts
+                                       if a["account_type"] not in ("", "unknown"))}
     conn = appdb.ensure_app_db()
     try:
         if registry_row is None:

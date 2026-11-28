@@ -296,7 +296,7 @@ export default function Datasets() {
                 required
                 value={qMovements}
                 onChange={setQMovements}
-                placeholder={'SELECT id AS movement_id, src AS source_account_id,\n  dst AS destination_account_id, amount AS amount_minor,\n  currency, settled_at FROM transactions'}
+                placeholder={'SELECT id AS movement_id, src AS source_account_id,\n  dst AS destination_account_id, amount AS amount_minor,\n  currency, settled_at,\n  src_owner AS source_party_id, src_kind AS source_account_type,\n  dst_owner AS destination_party_id, dst_kind AS destination_account_type\n  FROM transactions'}
               />
               <QueryBox
                 label="query accounts (opcional)"
@@ -433,7 +433,13 @@ export default function Datasets() {
           parties opcional:{' '}
           <code className="text-[10px]">party_id, tax_number_type, tax_number</code>. Valem tanto
           para colunas do CSV quanto para o resultado das queries (use <code className="text-[10px]">AS</code> para
-          renomear).
+          renomear). Uma única fonte também pode trazer colunas de enriquecimento em movements —{' '}
+          <code className="text-[10px]">
+            source_party_id, destination_party_id, source_account_type,
+            destination_account_type, source_party_tax_number_type, source_party_tax_number,
+            destination_party_tax_number_type, destination_party_tax_number
+          </code>{' '}
+          — que viram contas e partes reais em vez de derivadas.
         </div>
         <div>
           <span className="font-semibold text-ink">Fonte SQL:</span> postgres://, mysql:// e
