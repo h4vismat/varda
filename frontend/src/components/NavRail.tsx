@@ -3,7 +3,7 @@ import { NavLink } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 
 const link =
-  'relative flex flex-col items-center gap-1 py-3 rounded-lg text-[10px] tracking-wide transition-colors'
+  'relative flex flex-col items-center gap-1 py-3 rounded-lg text-[10px] tracking-wide transition-[color,background-color,transform] active:scale-95'
 
 export default function NavRail() {
   const { me, logout } = useAuth()
