@@ -23,6 +23,10 @@ SETTING_KEYS: dict[str, bool] = {
     "gmail_app_password": True,
     "gmail_from": False,           # defaults to gmail_user
     "gmail_to": False,             # default recipient for reports
+    # resend (email API — alternative to gmail smtp)
+    "resend_api_key": True,        # re_…
+    "resend_from": False,          # e.g. "Varda <onboarding@resend.dev>"
+    "resend_to": False,            # default recipient for reports
     # behaviour
     "auto_deliver": False,         # '1' -> auto-send report to requester channel
 }

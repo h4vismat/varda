@@ -157,7 +157,7 @@ export type ChatEvent =
 
 export type InvStatus = 'queued' | 'running' | 'completed' | 'failed'
 export type HypStatus = 'proposed' | 'supported' | 'refuted' | 'inconclusive'
-export type Channel = 'slack' | 'teams' | 'gmail' | 'simulated'
+export type Channel = 'slack' | 'teams' | 'gmail' | 'resend' | 'simulated'
 
 export interface Investigation {
   investigation_id: string

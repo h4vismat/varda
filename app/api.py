@@ -367,7 +367,7 @@ def get_report(report_id: str):
 
 
 class DeliverRequest(BaseModel):
-    channel: str  # slack | teams | gmail | simulated
+    channel: str  # slack | teams | gmail | resend | simulated
     target: str | None = None
 
 

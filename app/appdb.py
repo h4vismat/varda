@@ -81,7 +81,7 @@ CREATE TABLE IF NOT EXISTS delivery_log (
     delivery_id      TEXT PRIMARY KEY,
     report_id        TEXT REFERENCES reports(report_id),
     investigation_id TEXT REFERENCES investigations(investigation_id),
-    channel          TEXT NOT NULL CHECK (channel IN ('slack', 'teams', 'gmail', 'simulated')),
+    channel          TEXT NOT NULL CHECK (channel IN ('slack', 'teams', 'gmail', 'resend', 'simulated')),
     target           TEXT,
     status           TEXT NOT NULL CHECK (status IN ('sent', 'simulated', 'failed')),
     detail           TEXT,
@@ -96,7 +96,7 @@ CREATE TABLE IF NOT EXISTS schedules (
     alert_id         TEXT,
     interval_seconds INTEGER NOT NULL,
     channel          TEXT NOT NULL DEFAULT 'simulated'
-                     CHECK (channel IN ('slack', 'teams', 'gmail', 'simulated')),
+                     CHECK (channel IN ('slack', 'teams', 'gmail', 'resend', 'simulated')),
     target           TEXT,
     requester        TEXT,
     enabled          INTEGER NOT NULL DEFAULT 1,
@@ -107,6 +107,54 @@ CREATE TABLE IF NOT EXISTS schedules (
 );
 CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(enabled, next_run_at);
 """
+
+# CREATE statements reissued when migrating CHECK constraints
+_CHANNEL_TABLES = {
+    "delivery_log": """CREATE TABLE delivery_log (
+    delivery_id      TEXT PRIMARY KEY,
+    report_id        TEXT REFERENCES reports(report_id),
+    investigation_id TEXT REFERENCES investigations(investigation_id),
+    channel          TEXT NOT NULL CHECK (channel IN ('slack', 'teams', 'gmail', 'resend', 'simulated')),
+    target           TEXT,
+    status           TEXT NOT NULL CHECK (status IN ('sent', 'simulated', 'failed')),
+    detail           TEXT,
+    created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+)""",
+    "schedules": """CREATE TABLE schedules (
+    schedule_id      TEXT PRIMARY KEY,
+    subject          TEXT,
+    source           TEXT NOT NULL DEFAULT 'simulated',
+    account_ids      TEXT NOT NULL DEFAULT '[]',
+    alert_id         TEXT,
+    interval_seconds INTEGER NOT NULL,
+    channel          TEXT NOT NULL DEFAULT 'simulated'
+                     CHECK (channel IN ('slack', 'teams', 'gmail', 'resend', 'simulated')),
+    target           TEXT,
+    requester        TEXT,
+    enabled          INTEGER NOT NULL DEFAULT 1,
+    next_run_at      TEXT,
+    last_run_at      TEXT,
+    last_investigation_id TEXT,
+    created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+)""",
+}
+
+
+def _migrate_channel_checks(conn: sqlite3.Connection) -> None:
+    """Rebuild channel-CHECKed tables when they predate the 'resend' value.
+    SQLite can't alter CHECK constraints — rename, recreate, copy, drop."""
+    for name, create_sql in _CHANNEL_TABLES.items():
+        row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (name,)
+        ).fetchone()
+        if row and "'resend'" not in row["sql"]:
+            conn.execute(f"ALTER TABLE {name} RENAME TO {name}_old")
+            conn.execute(create_sql)
+            conn.execute(f"INSERT INTO {name} SELECT * FROM {name}_old")
+            conn.execute(f"DROP TABLE {name}_old")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(enabled, next_run_at)")
+    conn.commit()
 
 
 def connect_app(db_path: Path = APP_DB_PATH) -> sqlite3.Connection:
@@ -123,6 +171,7 @@ def ensure_app_db(db_path: Path = APP_DB_PATH) -> sqlite3.Connection:
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(investigations)")}
     if "schedule_id" not in cols:
         conn.execute("ALTER TABLE investigations ADD COLUMN schedule_id TEXT")
+    _migrate_channel_checks(conn)
     return conn
 
 

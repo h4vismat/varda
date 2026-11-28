@@ -291,7 +291,7 @@ export default function InvestigationDetail() {
             <>
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-[11px] text-muted mr-1">entregar via:</span>
-                {(['slack', 'teams', 'gmail', 'simulated'] as const).map((c) => (
+                {(['slack', 'teams', 'gmail', 'resend', 'simulated'] as const).map((c) => (
                   <button
                     key={c}
                     onClick={() => deliver(c)}

@@ -91,7 +91,7 @@ export const triggerLabel = (s: string) =>
   })[s] ?? s
 
 export const channelLabel = (s: string) =>
-  ({ slack: 'Slack', teams: 'Teams', gmail: 'Gmail', simulated: 'simulado' })[s] ?? s
+  ({ slack: 'Slack', teams: 'Teams', gmail: 'Gmail', resend: 'Resend', simulated: 'simulado' })[s] ?? s
 
 export const deliveryStatusPill = (s: string) =>
   s === 'sent'

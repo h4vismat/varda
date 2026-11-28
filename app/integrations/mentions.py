@@ -51,8 +51,8 @@ KEYWORD_INTERVALS = [
 ]
 CHANNEL_RE = re.compile(
     r"\b(?:via|por|through|pelo|pela|no|na|para\s+o|para\s+a)\s+"
-    r"(gmail|e-?mails?|slack|teams|simulad[oa])\b", re.IGNORECASE)
-CHANNEL_MAP = {"gmail": "gmail", "slack": "slack", "teams": "teams"}
+    r"(gmail|e-?mails?|resend|slack|teams|simulad[oa])\b", re.IGNORECASE)
+CHANNEL_MAP = {"gmail": "gmail", "resend": "resend", "slack": "slack", "teams": "teams"}
 CANCEL_RE = re.compile(r"\b(cancelar|cancele|cancel|pare|parar|stop|encerrar)\b", re.IGNORECASE)
 
 MIN_INTERVAL_SECONDS = 60
@@ -183,8 +183,8 @@ def _auto_deliver(investigation_id: str, source: str, target: dict | None) -> No
                                       webhook_url=target.get("webhook"))
             notify.deliver_report(conn, report, "teams",
                                   target=target.get("webhook"))
-        elif kind == "gmail":
-            notify.deliver_report(conn, report, "gmail",
+        elif kind in ("gmail", "resend"):
+            notify.deliver_report(conn, report, kind,
                                   target=target.get("target"))
         else:
             # simulated/manual: log-only delivery so the flow is observable
@@ -263,19 +263,20 @@ def start_scheduled_run(sched: dict) -> str:
 def _resolve_schedule_target(channel: str, parsed: dict, source: str,
                              requester: dict, settings: dict) -> str | None:
     """Where reports for a recurring schedule go: origin channel for
-    slack/teams, an e-mail for gmail (explicit address > slack profile > gmail_to)."""
+    slack/teams, an e-mail for gmail/resend (explicit address > slack
+    profile > the channel's `*_to` setting)."""
     if channel == "slack":
         return (requester.get("deliver_to") or {}).get("channel") or requester.get("channel")
     if channel == "teams":
         return None  # uses teams_incoming_webhook from settings
-    if channel == "gmail":
+    if channel in ("gmail", "resend"):
         if parsed.get("email"):
             return parsed["email"]
         if source == "slack" and requester.get("user"):
             email = notify.slack_user_email(settings, requester["user"])
             if email:
                 return email
-        return settings.get("gmail_to") or None
+        return settings.get(f"{channel}_to") or None
     return None
 
 
@@ -323,6 +324,10 @@ def handle_mention(source: str, text: str, requester: dict | None = None) -> dic
         settings = appdb.all_settings(conn)
         conn.close()
         channel = parsed["channel"] or (source if source in ("slack", "teams") else "simulated")
+        # "via e-mail/gmail" upgrades to Resend when it's the configured mailer
+        if channel == "gmail" and settings.get("resend_api_key") and not (
+                settings.get("gmail_user") and settings.get("gmail_app_password")):
+            channel = "resend"
         target = _resolve_schedule_target(channel, parsed, source, requester, settings)
         now = datetime.now(timezone.utc)
         interval = parsed["interval_seconds"]
@@ -356,8 +361,8 @@ def handle_mention(source: str, text: str, requester: dict | None = None) -> dic
                     "investigation_id": inv_id, "schedule_id": sched_id}
         conn.close()
         hint = ""
-        if channel == "gmail" and not target:
-            hint = " ⚠️ Sem destinatário Gmail — configure `gmail_to` em Configurações."
+        if channel in ("gmail", "resend") and not target:
+            hint = f" ⚠️ Sem destinatário — configure `{channel}_to` em Configurações."
         return {
             "reply": (
                 f"⏱️ Monitoramento recorrente `{sched_id}` agendado: {scope}, "

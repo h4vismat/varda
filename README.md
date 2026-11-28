@@ -65,6 +65,10 @@ in the API):
 - **Teams** — point an outgoing webhook at `POST /api/hooks/teams` (HMAC-checked
   with `teams_outgoing_secret`); reports are posted back through the channel's
   incoming webhook (`teams_incoming_webhook`).
+- **Resend** — reports sent via the Resend e-mail API (`resend_api_key` re_…;
+  `resend_from`/`resend_to` optional — the `onboarding@resend.dev` sender works
+  out of the box). Asking for "via e-mail" upgrades to Resend automatically
+  when it's the configured mailer.
 - **Gmail** — reports sent via Gmail SMTP (`gmail_user` + `gmail_app_password`).
 
 Mentioning `@Varda investigue a conta a_…` on Slack/Teams creates an
