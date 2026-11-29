@@ -20,7 +20,8 @@ except ImportError:  # running with app/ itself on sys.path (uvicorn api:app)
     from integrations import mentions, notify
     from integrations import settings as integ
 
-_state = {"thread": None, "stop": threading.Event(), "tokens": None}
+_state = {"thread": None, "stop": threading.Event(), "tokens": None,
+          "error": None}
 _seen_events: set[str] = set()
 _seen_lock = threading.Lock()
 MAX_SEEN = 500
@@ -62,8 +63,11 @@ def _dispatch_event(event: dict, settings: dict[str, str],
                                "team_id": team_id},
             },
         )
-        notify.slack_post_message(
+        posted = notify.slack_post_message(
             settings, result["reply"], channel=channel, team_id=team_id)
+        if not posted.get("ok"):
+            print(f"[slack] post_message failed — {posted.get('error')}",
+                  flush=True)
     except Exception as e:  # noqa: BLE001 - reply with the failure, keep listening
         notify.slack_post_message(
             settings, f"⚠️ Varda falhou ao iniciar a investigação: {e}",
@@ -74,20 +78,28 @@ def _socket_loop(app_token: str, stop: threading.Event) -> None:
     import websocket  # websocket-client; imported lazily (optional dep)
 
     while not stop.is_set():
-        url = notify.slack_open_socket_url(app_token)
+        url, err = notify.slack_open_socket_url(app_token)
         if not url:
+            _state["error"] = f"apps.connections.open: {err}"
+            print(f"[slack] socket mode: apps.connections.open failed — {err}",
+                  flush=True)
             time.sleep(10)
             continue
+        _state["error"] = None
         try:
             ws = websocket.create_connection(url, timeout=30)
-        except Exception:
+        except Exception as e:
+            _state["error"] = f"websocket connect: {e}"
+            print(f"[slack] socket mode: connect failed — {e}", flush=True)
             time.sleep(10)
             continue
+        _state["error"] = None
         try:
             while not stop.is_set():
                 try:
                     raw = ws.recv()
-                except Exception:
+                except Exception as e:
+                    _state["error"] = f"websocket recv: {e}"
                     break  # reconnect
                 if not raw:
                     continue
@@ -149,4 +161,5 @@ def ensure_running() -> bool:
 
 def status() -> dict:
     running = _state["thread"] is not None and _state["thread"].is_alive()
-    return {"socket_mode_running": running}
+    return {"socket_mode_running": running,
+            "socket_mode_error": _state["error"] if running else None}

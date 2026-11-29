@@ -244,7 +244,11 @@ export interface SlackInstallation {
 export interface IntegrationSettings {
   settings: Record<string, SettingView>
   slack_installations?: SlackInstallation[]
-  runtime: { socket_mode_running: boolean; scheduler_running?: boolean }
+  runtime: {
+    socket_mode_running: boolean
+    socket_mode_error?: string | null
+    scheduler_running?: boolean
+  }
   urls?: { base: string; slack_hook: string; slack_manifest: string }
 }
 
